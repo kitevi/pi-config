@@ -57,14 +57,12 @@ initially veiled state.
 
 ## Skill index
 
-`extensions/skill-guide.ts` renders every loaded skill command with a short summary in a TUI-only widget when a session starts. The widget is not added to the conversation or sent to the model provider. It hides whenever you submit a prompt; use `/skill-guide` to reopen it until your next prompt.
+`extensions/skill-guide.ts` inserts every loaded skill command with a short summary into the chat when a session starts: a TUI-only entry, dim and indented like `/browser status`, that never reaches the model. It stays in the transcript through prompts, scrollback, and resumed sessions, and `/guide` inserts it again. Skills that finish loading after startup appear without another command, because the entry renders from pi's live command list.
 
 Configure it in `extensions/skill-guide.ts` (`DEFAULT_SKILL_GUIDE_CONFIG`, then `/reload`):
 
-- `title` — widget heading text (`"Skill index"` by default).
-- `showOnStartup` — whether the index is shown when a session starts.
-- `hideOnPrompt` — whether the index hides whenever an interactive prompt is submitted.
-- `placement` — `aboveEditor` or `belowEditor`.
+- `title` — heading text (`"Skill index"` by default).
+- `showOnStartup` — whether the index is inserted when a session starts.
 - `maxSummaryLength` — maximum summary length before shortening (30 characters by default).
 - `summaryOverrides` — replacements for unclear upstream descriptions, keyed by skill name.
 - `hiddenSkills` — skills hidden by exact name or `"prefix*"` glob (`[]` by default).
@@ -123,7 +121,7 @@ Paths this repository does not declare are never touched, except repo-owned syml
 - `AGENTS.md` — agent-facing rules for this repository, loaded automatically by pi sessions started in this repository
 - `prompts/` — prompt files
 - `extensions/` — pi extensions
-  - `extensions/skill-guide.ts` — TUI skill-index widget, toggled with `/skill-guide` (settings live in `DEFAULT_SKILL_GUIDE_CONFIG` at the top of the file)
+  - `extensions/skill-guide.ts` — chat skill index inserted with `/guide` (settings live in `DEFAULT_SKILL_GUIDE_CONFIG` at the top of the file)
   - `extensions/footer-veil.ts` — `Ctrl+P` footer veil for model info and provider usage widgets
   - `extensions/git-editor-guard.ts` — stops git from spawning an interactive editor inside agent `bash` calls
   - `extensions/codemode-output-cap.ts` — caps the model-facing codemode return at 30,000 characters (a script's larger `max_output_tokens` raises it) and spills the complete return to one temp file, with the path and the omitted range in the omission hole

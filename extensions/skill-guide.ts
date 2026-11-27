@@ -1,14 +1,25 @@
+/**
+ * Registers "guide": every loaded skill with a short summary, inserted into the
+ * chat as a TUI-only entry — once when a session starts, and again on /guide.
+ *
+ * Custom entries do not participate in LLM context, so the index never reaches
+ * the model, and unlike the widget it replaces, it stays in the transcript for
+ * scrollback and resumed sessions. The renderer collects the list on every
+ * frame: session_start fires before skill discovery finishes, so a list
+ * captured at append time would miss skills that load late. One line per skill;
+ * pi-tui's Text wraps it to the terminal width, so there is no width math here.
+ */
 import type {
 	ExtensionAPI,
 	ExtensionContext,
 	SlashCommandInfo,
 	Theme,
 } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { type Component, Text } from "@earendil-works/pi-tui";
 
-const WIDGET_ID = "skill-guide";
+const ENTRY_TYPE = "guide";
 const DEFAULT_MAX_SUMMARY_LENGTH = 30;
-const WIDE_LAYOUT_MIN_WIDTH = 76;
+const FOOTER = "/guide inserts this again · edit extensions/skill-guide.ts";
 const DEFAULT_PINNED_SKILLS: string[] = [];
 
 // Single source of truth for the guide: edit values here, then /reload.
@@ -17,8 +28,6 @@ const DEFAULT_PINNED_SKILLS: string[] = [];
 const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
 	title: "Skill index",
 	showOnStartup: true,
-	hideOnPrompt: true,
-	placement: "aboveEditor",
 	maxSummaryLength: DEFAULT_MAX_SUMMARY_LENGTH,
 	hiddenSkills: [],
 	pinnedSkills: [...DEFAULT_PINNED_SKILLS],
@@ -38,8 +47,6 @@ const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
 export interface SkillGuideConfig {
 	title: string;
 	showOnStartup: boolean;
-	hideOnPrompt: boolean;
-	placement: "aboveEditor" | "belowEditor";
 	maxSummaryLength: number;
 	summaryOverrides: Record<string, string>;
 	hiddenSkills: string[];
@@ -85,11 +92,6 @@ function optionalStringArray(value: unknown, fallback: string[], path: string): 
 export function parseSkillGuideConfig(value: unknown): SkillGuideConfig {
 	if (!isRecord(value)) throw new Error("skill guide config must be an object");
 
-	const placement = value["placement"] ?? "aboveEditor";
-	if (placement !== "aboveEditor" && placement !== "belowEditor") {
-		throw new Error('placement must be "aboveEditor" or "belowEditor"');
-	}
-
 	const maxSummaryLength = value["maxSummaryLength"] ?? DEFAULT_MAX_SUMMARY_LENGTH;
 	if (!Number.isInteger(maxSummaryLength) || (maxSummaryLength as number) < 24) {
 		throw new Error("maxSummaryLength must be an integer of at least 24");
@@ -112,8 +114,6 @@ export function parseSkillGuideConfig(value: unknown): SkillGuideConfig {
 	return {
 		title: optionalString(value["title"], "Skill index", "title"),
 		showOnStartup: optionalBoolean(value["showOnStartup"], true, "showOnStartup"),
-		hideOnPrompt: optionalBoolean(value["hideOnPrompt"], true, "hideOnPrompt"),
-		placement,
 		maxSummaryLength: maxSummaryLength as number,
 		summaryOverrides,
 		hiddenSkills: optionalStringArray(value["hiddenSkills"], [], "hiddenSkills"),
@@ -182,108 +182,80 @@ export function collectSkillGuideEntries(
 		.sort((left, right) => left.command.localeCompare(right.command));
 }
 
-function renderWideEntry(entry: SkillGuideEntry, commandWidth: number, width: number, theme: SkillGuideTheme): string {
-	const indent = "  ";
-	const gap = "  ";
-	const fittedCommand = truncateToWidth(entry.command, commandWidth, "…");
-	const commandPadding = " ".repeat(Math.max(0, commandWidth - visibleWidth(fittedCommand)));
-	const summaryWidth = Math.max(1, width - visibleWidth(indent) - commandWidth - visibleWidth(gap));
-	const fittedSummary = truncateToWidth(entry.summary, summaryWidth, "…");
-	return `${indent}${theme.fg("accent", fittedCommand)}${commandPadding}${gap}${theme.fg("muted", fittedSummary)}`;
-}
-
-function renderNarrowEntry(entry: SkillGuideEntry, width: number, theme: SkillGuideTheme): string[] {
-	const command = truncateToWidth(entry.command, Math.max(1, width - 2), "…");
-	const summary = truncateToWidth(entry.summary, Math.max(1, width - 4), "…");
-	return [`  ${theme.fg("accent", command)}`, `    ${theme.fg("muted", summary)}`];
-}
-
-export function renderSkillGuide(
+/**
+ * The entry's text: a heading, one line per skill with the commands in a padded
+ * column, and how to insert it again. pi-tui's Text wraps each line, so nothing
+ * here measures the terminal.
+ */
+export function renderSkillGuideLines(
 	entries: SkillGuideEntry[],
 	config: SkillGuideConfig,
-	width: number,
 	theme: SkillGuideTheme,
 ): string[] {
-	const safeWidth = Math.max(1, width);
-	const title = `◆ ${config.title} · ${entries.length} loaded`;
-	const lines = [truncateToWidth(theme.fg("accent", theme.bold(title)), safeWidth, "…")];
-
-	if (safeWidth >= WIDE_LAYOUT_MIN_WIDTH) {
-		const longestCommand = Math.max(0, ...entries.map((entry) => visibleWidth(entry.command)));
-		const commandWidth = Math.min(longestCommand, Math.max(20, Math.floor(safeWidth * 0.48)));
-		for (const entry of entries) {
-			lines.push(renderWideEntry(entry, commandWidth, safeWidth, theme));
-		}
-	} else {
-		for (const entry of entries) lines.push(...renderNarrowEntry(entry, safeWidth, theme));
+	const commandWidth = Math.max(0, ...entries.map((entry) => entry.command.length));
+	const lines = [theme.fg("accent", theme.bold(`◆ ${config.title} · ${entries.length} loaded`))];
+	for (const entry of entries) {
+		const command = entry.command.padEnd(commandWidth);
+		lines.push(`  ${theme.fg("accent", command)}  ${theme.fg("muted", entry.summary)}`);
 	}
-
 	lines.push("");
-	const behavior = config.hideOnPrompt ? " · hides on next prompt" : "";
-	const footer = `/skill-guide toggles · edit extensions/skill-guide.ts${behavior}`;
-	lines.push(truncateToWidth(theme.fg("dim", footer), safeWidth, "…"));
+	lines.push(theme.fg("dim", FOOTER));
 	return lines;
+}
+
+/** Renders the current list on every frame, so skills that load after startup still appear. */
+function guideComponent(pi: ExtensionAPI, config: SkillGuideConfig, theme: SkillGuideTheme): Component {
+	const text = new Text("", 1, 0);
+	return {
+		render(width: number): readonly string[] {
+			text.setText(renderSkillGuideLines(collectSkillGuideEntries(pi.getCommands(), config), config, theme).join("\n"));
+			return text.render(width);
+		},
+		invalidate(): void {
+			text.invalidate();
+		},
+	};
 }
 
 export function registerSkillGuide(pi: ExtensionAPI, loadConfig: ConfigLoader = loadSkillGuideConfig): void {
 	let config: SkillGuideConfig | undefined;
-	let visible = false;
+	let configError: string | undefined;
+	try {
+		config = loadConfig();
+	} catch (error) {
+		configError = error instanceof Error ? error.message : String(error);
+	}
 
-	const hide = (ctx: GuideContext): void => {
-		visible = false;
-		if (ctx.mode !== "tui") return;
-		ctx.ui.setWidget(WIDGET_ID, undefined);
+	const fail = (ctx: GuideContext): void => {
+		if (ctx.hasUI) ctx.ui.notify(`Skill guide config error: ${configError}`, "error");
 	};
 
-	const show = (ctx: GuideContext, nextConfig: SkillGuideConfig): void => {
-		if (ctx.mode !== "tui") return;
-		// Live-collect: session_start fires before skill discovery finishes.
-		ctx.ui.setWidget(
-			WIDGET_ID,
-			(_tui, theme) => ({
-				render: (width) => renderSkillGuide(collectSkillGuideEntries(pi.getCommands(), nextConfig), nextConfig, width, theme),
-				invalidate() {},
-			}),
-			{ placement: nextConfig.placement },
-		);
-		visible = true;
-	};
-
-	const reloadConfig = (ctx: GuideContext): SkillGuideConfig | undefined => {
-		try {
-			config = loadConfig();
-			return config;
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			if (ctx.hasUI) ctx.ui.notify(`Skill guide config error: ${message}`, "error");
-			return undefined;
+	// TUI only: print, JSON, and RPC sessions get no entry for a guide they cannot show.
+	const insertGuide = (ctx: GuideContext): void => {
+		if (!config) {
+			fail(ctx);
+			return;
 		}
+		if (ctx.mode !== "tui") return;
+		pi.appendEntry(ENTRY_TYPE);
 	};
 
-	pi.on("session_start", async (event, ctx) => {
-		visible = false;
-		// Auto-show once: later starts bypass input-hide (slash commands).
+	pi.registerEntryRenderer(ENTRY_TYPE, (_entry, _options, theme) =>
+		config ? guideComponent(pi, config, theme) : undefined,
+	);
+
+	pi.on("session_start", (event, ctx) => {
 		if (event.reason !== "startup") return;
-		const nextConfig = reloadConfig(ctx);
-		if (nextConfig?.showOnStartup) show(ctx, nextConfig);
+		if (!config) {
+			fail(ctx);
+			return;
+		}
+		if (config.showOnStartup) insertGuide(ctx);
 	});
 
-	pi.on("input", (event, ctx) => {
-		if (event.source === "interactive" && visible && config?.hideOnPrompt) hide(ctx);
-		return { action: "continue" };
-	});
-
-	pi.registerCommand("skill-guide", {
-		description: "Toggle the user-only list of loaded skills",
-		handler: async (_args, ctx) => {
-			if (visible) {
-				hide(ctx);
-				return;
-			}
-
-			const nextConfig = reloadConfig(ctx);
-			if (nextConfig) show(ctx, nextConfig);
-		},
+	pi.registerCommand("guide", {
+		description: "Insert the skill index into the chat (not sent to the model)",
+		handler: async (_args, ctx) => insertGuide(ctx),
 	});
 }
 

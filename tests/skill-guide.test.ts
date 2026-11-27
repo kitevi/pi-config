@@ -1,12 +1,11 @@
 import { assert } from "vitest";
 import { describe, it } from "vitest";
-import { visibleWidth } from "@earendil-works/pi-tui";
 import {
 	collectSkillGuideEntries,
 	loadSkillGuideConfig,
 	parseSkillGuideConfig,
 	registerSkillGuide,
-	renderSkillGuide,
+	renderSkillGuideLines,
 	shortenSkillSummary,
 	type SkillGuideConfig,
 } from "../extensions/skill-guide.ts";
@@ -19,8 +18,6 @@ const plainTheme = {
 const config: SkillGuideConfig = {
 	title: "Skill index",
 	showOnStartup: true,
-	hideOnPrompt: true,
-	placement: "aboveEditor",
 	maxSummaryLength: 30,
 	hiddenSkills: [],
 	pinnedSkills: ["demo-exec"],
@@ -50,6 +47,93 @@ const commands = [
 	},
 ] as never[];
 
+const lateSkill = {
+	name: "skill:late-skill",
+	description: "A skill that arrives after startup.",
+	source: "skill",
+	sourceInfo: {},
+} as never;
+
+interface HarnessState {
+	appended: string[];
+	notifications: string[];
+	widgets: number;
+	messages: number;
+	registered: string[];
+	renderers: Map<string, (entry: unknown, options: unknown, theme: unknown) => unknown>;
+	command: ((args: string, ctx: never) => Promise<void>) | undefined;
+	handlers: Map<string, Array<(event: never, ctx: never) => unknown>>;
+}
+
+function harness(
+	skillCommands: unknown[] = commands,
+	mode = "tui",
+	loadConfig: () => SkillGuideConfig = () => config,
+): { state: HarnessState; ctx: never; emit: (event: string, payload: unknown) => Promise<void> } {
+	const state: HarnessState = {
+		appended: [],
+		notifications: [],
+		widgets: 0,
+		messages: 0,
+		registered: [],
+		renderers: new Map(),
+		command: undefined,
+		handlers: new Map(),
+	};
+
+	const pi = {
+		on(event: string, handler: (event: never, ctx: never) => unknown) {
+			state.handlers.set(event, [...(state.handlers.get(event) ?? []), handler]);
+			return () => {};
+		},
+		registerCommand(name: string, definition: { handler: (args: string, ctx: never) => Promise<void> }) {
+			state.registered.push(name);
+			state.command = definition.handler;
+		},
+		registerEntryRenderer(customType: string, renderer: (entry: unknown, options: unknown, theme: unknown) => unknown) {
+			state.renderers.set(customType, renderer);
+		},
+		appendEntry(customType: string) {
+			state.appended.push(customType);
+		},
+		sendMessage() {
+			state.messages += 1;
+		},
+		getCommands: () => skillCommands,
+	};
+
+	const ctx = {
+		mode,
+		hasUI: true,
+		ui: {
+			notify(message: string) {
+				state.notifications.push(message);
+			},
+			setWidget() {
+				state.widgets += 1;
+			},
+		},
+	} as never;
+
+	registerSkillGuide(pi as never, loadConfig);
+
+	const emit = async (event: string, payload: unknown): Promise<void> => {
+		for (const handler of state.handlers.get(event) ?? []) {
+			await handler(payload as never, ctx);
+		}
+	};
+
+	return { state, ctx, emit };
+}
+
+const guideComponent = (state: HarnessState): { render: (width: number) => readonly string[] } => {
+	const renderer = state.renderers.get("guide");
+	assert.ok(renderer, "expected a guide entry renderer");
+	return renderer({ customType: "guide" }, {}, plainTheme) as { render: (width: number) => readonly string[] };
+};
+
+const loadedCount = (line: string | undefined): number => Number(/· (\d+) loaded/.exec(line ?? "")?.[1]);
+
 void describe("skill guide config", () => {
 	void it("applies defaults and accepts summary overrides", () => {
 		const parsed = parseSkillGuideConfig({
@@ -58,8 +142,6 @@ void describe("skill guide config", () => {
 
 		assert.strictEqual(parsed.title, "Skill index");
 		assert.strictEqual(parsed.showOnStartup, true);
-		assert.strictEqual(parsed.hideOnPrompt, true);
-		assert.strictEqual(parsed.placement, "aboveEditor");
 		assert.strictEqual(parsed.maxSummaryLength, 30);
 		assert.strictEqual(parsed.summaryOverrides["code-review"], "Review a diff.");
 		assert.deepStrictEqual(parsed.hiddenSkills, []);
@@ -78,7 +160,6 @@ void describe("skill guide config", () => {
 	});
 
 	void it("rejects malformed display settings", () => {
-		assert.throws(() => parseSkillGuideConfig({ placement: "sidebar" }), /placement/);
 		assert.throws(() => parseSkillGuideConfig({ maxSummaryLength: 12 }), /at least 24/);
 		assert.throws(() => parseSkillGuideConfig({ summaryOverrides: [] }), /must be an object/);
 		assert.throws(() => parseSkillGuideConfig({ hiddenSkills: "demo-*" }), /hiddenSkills/);
@@ -162,151 +243,117 @@ void describe("skill guide entries", () => {
 		assert.ok(summary.length <= 48);
 		assert.notMatch(summary, /configur…$/);
 	});
+});
 
-	void it("never renders a line wider than the terminal", () => {
+void describe("skill guide text", () => {
+	void it("renders a heading, one line per skill, and the footer", () => {
 		const entries = collectSkillGuideEntries(commands, config);
-		for (const width of [52, 100]) {
-			const lines = renderSkillGuide(entries, config, width, plainTheme as never);
-			assert.ok(lines.every((line) => visibleWidth(line) <= width));
+		const lines = renderSkillGuideLines(entries, config, plainTheme);
+
+		assert.match(lines[0] ?? "", /◆ Skill index · 2 loaded/);
+		assert.strictEqual(lines.length, entries.length + 3);
+		assert.ok(
+			lines.some((line) => line.startsWith("  /skill:code-review") && line.includes("Review a diff vs its spec.")),
+			"expected the padded command and its summary on one line",
+		);
+		assert.strictEqual(lines.at(-1), "/guide inserts this again · edit extensions/skill-guide.ts");
+		for (const entry of entries) {
+			assert.ok(
+				lines.some((line) => line.startsWith(`  ${entry.command} `)),
+				`expected ${entry.command} on its own line, untruncated`,
+			);
 		}
+	});
+
+	void it("pads the command column so the summaries line up", () => {
+		const entries = collectSkillGuideEntries(commands, config);
+		const lines = renderSkillGuideLines(entries, config, plainTheme);
+		const summaryColumns = lines
+			.filter((line) => line.startsWith("  /skill:"))
+			.map((line) => line.indexOf("Review") >= 0 ? line.indexOf("Review") : line.indexOf("Scan"));
+
+		assert.strictEqual(new Set(summaryColumns).size, 1);
+	});
+
+	void it("says so when no skill is loaded", () => {
+		const lines = renderSkillGuideLines([], config, plainTheme);
+
+		assert.match(lines[0] ?? "", /· 0 loaded/);
+		assert.strictEqual(lines.length, 3);
 	});
 });
 
 void describe("skill guide extension", () => {
-	void it("hides after every prompt when reopened", async () => {
-		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
-		const widgetCalls: Array<{ content: unknown; options?: unknown }> = [];
-		const notifications: string[] = [];
-		let commandHandler: ((args: string, ctx: any) => Promise<void>) | undefined;
+	void it("inserts one chat entry at startup and never touches the widget layer", async () => {
+		const { state, ctx, emit } = harness();
 
-		const pi = {
-			on(event: string, handler: (event: any, ctx: any) => any) {
-				handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-			},
-			registerCommand(_name: string, command: { handler: (args: string, ctx: any) => Promise<void> }) {
-				commandHandler = command.handler;
-			},
-			getCommands: () => commands,
-		};
-		const ctx = {
-			mode: "tui",
-			hasUI: true,
-			ui: {
-				setWidget(_key: string, content: unknown, options?: unknown) {
-					widgetCalls.push({ content, options });
-				},
-				notify(message: string) {
-					notifications.push(message);
-				},
-			},
-		};
+		await emit("session_start", { reason: "startup" });
 
-		registerSkillGuide(pi as never, () => config);
-		await handlers.get("session_start")?.[0]?.({ reason: "startup" }, ctx);
+		assert.deepStrictEqual(state.appended, ["guide"]);
+		assert.deepStrictEqual(state.registered, ["guide"]);
+		assert.strictEqual(state.widgets, 0);
+		assert.strictEqual(state.messages, 0);
+		assert.deepStrictEqual(state.notifications, []);
 
-		assert.strictEqual(widgetCalls.length, 1);
-		assert.strictEqual(typeof widgetCalls[0]?.content, "function");
-		assert.deepStrictEqual(widgetCalls[0]?.options, { placement: "aboveEditor" });
-		assert.deepStrictEqual(notifications, []);
+		// A prompt leaves the entry in the transcript: no hide handler is registered.
+		await emit("input", { source: "interactive", text: "hello" });
+		assert.deepStrictEqual(state.appended, ["guide"]);
+		assert.strictEqual(state.handlers.has("input"), false);
+		assert.deepStrictEqual(state.notifications, []);
 
-		const result = await handlers.get("input")?.[0]?.({ source: "interactive", text: "hello" }, ctx);
-		assert.deepStrictEqual(result, { action: "continue" });
-		assert.strictEqual(widgetCalls.at(-1)?.content, undefined);
-
-		await commandHandler?.("", ctx);
-		assert.strictEqual(typeof widgetCalls.at(-1)?.content, "function");
-
-		await handlers.get("input")?.[0]?.({ source: "interactive", text: "again" }, ctx);
-		assert.strictEqual(widgetCalls.at(-1)?.content, undefined);
-		assert.strictEqual(widgetCalls.length, 4);
+		await state.command?.("", ctx);
+		assert.deepStrictEqual(state.appended, ["guide", "guide"]);
 	});
 
-	void it("only auto-shows on startup", async () => {
-		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
-		const widgetCalls: Array<{ content: unknown; options?: unknown }> = [];
-		let commandHandler: ((args: string, ctx: any) => Promise<void>) | undefined;
+	void it("only inserts on startup, never on resume, fork, new, or reload", async () => {
+		const { state, emit } = harness();
 
-		const pi = {
-			on(event: string, handler: (event: any, ctx: any) => any) {
-				handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-			},
-			registerCommand(_name: string, command: { handler: (args: string, ctx: any) => Promise<void> }) {
-				commandHandler = command.handler;
-			},
-			getCommands: () => commands,
-		};
-		const ctx = {
-			mode: "tui",
-			hasUI: true,
-			ui: {
-				setWidget(_key: string, content: unknown, options?: unknown) {
-					widgetCalls.push({ content, options });
-				},
-				notify() {},
-			},
-		};
-
-		registerSkillGuide(pi as never, () => config);
-		await handlers.get("session_start")?.[0]?.({ reason: "startup" }, ctx);
-		assert.strictEqual(typeof widgetCalls.at(-1)?.content, "function");
-
-		await handlers.get("input")?.[0]?.({ source: "interactive", text: "hello" }, ctx);
-		assert.strictEqual(widgetCalls.at(-1)?.content, undefined);
-
-		// Later starts never re-show an already-dismissed guide.
-		const afterHide = widgetCalls.length;
 		for (const reason of ["resume", "fork", "new", "reload"]) {
-			await handlers.get("session_start")?.[0]?.({ reason }, ctx);
+			await emit("session_start", { reason });
 		}
-		assert.strictEqual(widgetCalls.length, afterHide);
 
-		// Manual toggle still works.
-		await commandHandler?.("", ctx);
-		assert.strictEqual(typeof widgetCalls.at(-1)?.content, "function");
+		assert.deepStrictEqual(state.appended, []);
 	});
 
-	void it("refreshes the auto-shown widget as skills load after startup", async () => {
-		const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
-		const widgetCalls: Array<{ content: unknown; options?: unknown }> = [];
-		const mutableCommands = [...commands];
+	void it("inserts nothing when showOnStartup is off but still answers /guide", async () => {
+		const { state, ctx, emit } = harness(commands, "tui", () => ({ ...config, showOnStartup: false }));
 
-		const pi = {
-			on(event: string, handler: (event: any, ctx: any) => any) {
-				handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-			},
-			registerCommand() {},
-			getCommands: () => mutableCommands,
-		};
-		const ctx = {
-			mode: "tui",
-			hasUI: true,
-			ui: {
-				setWidget(_key: string, content: unknown, options?: unknown) {
-					widgetCalls.push({ content, options });
-				},
-				notify() {},
-			},
-		};
-		const countOf = (content: unknown): number => {
-				const factory = content as (tui: unknown, theme: unknown) => { render: (width: number) => string[] };
-				const title = factory({}, plainTheme).render(100)[0] ?? "";
-				return Number(/· (\d+) loaded/.exec(title)?.[1]);
-			};
+		await emit("session_start", { reason: "startup" });
+		assert.deepStrictEqual(state.appended, []);
 
-		registerSkillGuide(pi as never, () => config);
-		await handlers.get("session_start")?.[0]?.({ reason: "startup" }, ctx);
-		const autoShown = widgetCalls.at(-1)?.content;
-		assert.strictEqual(countOf(autoShown), 2);
+		await state.command?.("", ctx);
+		assert.deepStrictEqual(state.appended, ["guide"]);
+	});
 
-		// pi emits session_start before extension skill paths finish loading.
-		mutableCommands.push({
-			name: "skill:late-skill",
-			description: "A skill that arrives after startup.",
-			source: "skill",
-			sourceInfo: {},
-		} as never);
+	void it("inserts nothing outside the TUI", async () => {
+		const { state, emit } = harness(commands, "print");
 
-		// Same widget, next TUI redraw — no manual toggle involved.
-		assert.strictEqual(countOf(autoShown), 3);
+		await emit("session_start", { reason: "startup" });
+
+		assert.deepStrictEqual(state.appended, []);
+	});
+
+	void it("renders skills that load after startup without another command", async () => {
+		const skillCommands = [...commands];
+		const { state, emit } = harness(skillCommands);
+
+		await emit("session_start", { reason: "startup" });
+		const component = guideComponent(state);
+
+		assert.strictEqual(loadedCount(component.render(100)[0]), 2);
+
+		skillCommands.push(lateSkill);
+		assert.strictEqual(loadedCount(component.render(100)[0]), 3);
+	});
+
+	void it("reports a malformed config instead of inserting an entry", async () => {
+		const { state, emit } = harness(commands, "tui", () => {
+			throw new Error("maxSummaryLength must be an integer of at least 24");
+		});
+
+		await emit("session_start", { reason: "startup" });
+
+		assert.deepStrictEqual(state.appended, []);
+		assert.match(state.notifications[0] ?? "", /config error: maxSummaryLength/);
 	});
 });
