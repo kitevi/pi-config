@@ -2,6 +2,7 @@
 name: buku
 description: "Search, add, tag, edit, delete, import, export, back up, and open the user's Buku bookmarks. Use whenever the user mentions bookmarks, Buku, or the `b` bookmark launcher."
 compatibility: Requires Buku 5.0+ and Bash.
+disable-model-invocation: true
 ---
 
 # Buku
