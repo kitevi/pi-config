@@ -13,6 +13,8 @@ import {
 	LEASE_IDLE_MS,
 	blockedCommand,
 	browserPaths,
+	chromeExecutable,
+	chromeUserAgent,
 	decideLease,
 	guardReason,
 	protectedFileUrl,
@@ -50,6 +52,7 @@ interface Ui {
 
 interface CommandDef {
 	handler(args: string, ctx: { sessionManager: { getSessionId(): string }; hasUI: boolean; ui: Ui; cwd: string }): Promise<void>;
+	getArgumentCompletions(prefix: string): Array<{ value: string; label: string; description?: string }> | null;
 }
 
 type Handler = (event: unknown, ctx: { sessionManager: { getSessionId(): string }; cwd: string }) => unknown;
@@ -69,6 +72,10 @@ let pageText: string;
 let spoofedOutput: string;
 let npmLatest: string;
 let npmOnline: boolean;
+/** What the fake Chrome prints for --version; empty makes it fail. */
+let chromeVersion: string;
+/** Makes the next agent-browser call relaunch Chrome, as a change of its switches does. */
+let relaunchNext: boolean;
 
 beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "pi-browser-test-"));
@@ -83,6 +90,8 @@ beforeEach(async () => {
 	spoofedOutput = "";
 	npmLatest = "0.45.0";
 	npmOnline = true;
+	chromeVersion = "Google Chrome 158.0.8127.88";
+	relaunchNext = false;
 });
 
 afterEach(async () => {
@@ -97,6 +106,14 @@ const exists = (path: string): Promise<boolean> =>
 
 const ok = (stdout: string, stderr = ""): RunResult => ({ code: 0, stdout, stderr });
 
+/** Creates an empty file and its directories. */
+const place = async (path: string): Promise<void> => {
+	await mkdir(dirname(path), { recursive: true });
+	await writeFile(path, "");
+};
+
+const LINUX_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
+
 /** A file inside the browser's data directory, as a file: URL. */
 const cookiesUrl = (): string => pathToFileURL(join(home, ".local", "share", "pi-browser", "profile", "Default", "Cookies")).href;
 
@@ -110,9 +127,7 @@ function fakeAgentBrowser(): BrowserDeps["run"] {
 		await writeFile(sock, "");
 		return "[agent-browser] launched browser";
 	};
-	return async (command: string, args: readonly string[], options: RunOptions): Promise<RunResult> => {
-		calls.push({ command, args: [...args], env: options.env });
-		if (command === "npm") return npm(args);
+	const respond = async (args: readonly string[], options: RunOptions): Promise<RunResult> => {
 		const [cmd, ...rest] = args;
 		switch (cmd) {
 			case "install":
@@ -139,6 +154,7 @@ function fakeAgentBrowser(): BrowserDeps["run"] {
 			case "tab":
 				return ok("→ [t1] " + page.title + " - " + page.url);
 			case "get":
+				if (rest[0] === "url") return ok(page.url);
 				return ok(rest[0] === "count" ? (page.url.includes("embeds") ? "1" : "0") : "Done");
 			case "read":
 				if (leakOnRead) page = { title: "Cookies", url: cookiesUrl() };
@@ -159,6 +175,16 @@ function fakeAgentBrowser(): BrowserDeps["run"] {
 				return ok("Done");
 		}
 	};
+	return async (command: string, args: readonly string[], options: RunOptions): Promise<RunResult> => {
+		calls.push({ command, args: [...args], env: options.env });
+		if (command === "npm") return npm(args);
+		if (args[0] === "--version") return chromeVersion === "" ? { code: 1, stdout: "", stderr: command + ": not found" } : ok(chromeVersion + "\n");
+		const result = await respond(args, options);
+		if (!relaunchNext) return result;
+		relaunchNext = false;
+		const notice = "⚠ args: default → " + (options.env["AGENT_BROWSER_ARGS"] ?? "") + " (--args), relaunched browser";
+		return { ...result, stderr: result.stderr === "" ? notice : result.stderr + "\n" + notice };
+	};
 }
 
 async function npm(args: readonly string[]): Promise<RunResult> {
@@ -177,7 +203,7 @@ async function npm(args: readonly string[]): Promise<RunResult> {
 }
 
 /** One pi process with the extension loaded. */
-function pi(options: { pid?: number; override?: boolean } = {}) {
+function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolean; display?: boolean } = {}) {
 	const tools = new Map<string, ToolDef>();
 	const commands = new Map<string, CommandDef>();
 	const handlers = new Map<string, Handler[]>();
@@ -186,9 +212,10 @@ function pi(options: { pid?: number; override?: boolean } = {}) {
 		PATH: "/usr/bin",
 		DEPLOY_API_KEY: "secret",
 		AGENT_BROWSER_CDP: "9222",
-		AGENT_BROWSER_EXECUTABLE_PATH: "/usr/bin/google-chrome",
 		npm_config_registry: "https://registry.npmjs.org/",
 	};
+	if (options.chromeOverride !== false) env["AGENT_BROWSER_EXECUTABLE_PATH"] = "/usr/bin/google-chrome";
+	if (options.display !== false) env["DISPLAY"] = ":0";
 	if (options.override !== false) env["PI_BROWSER_AGENT_BROWSER"] = "/fake/agent-browser";
 	const deps: BrowserDeps = {
 		run: fakeAgentBrowser(),
@@ -197,6 +224,7 @@ function pi(options: { pid?: number; override?: boolean } = {}) {
 		now: () => now,
 		pid: options.pid ?? 100,
 		isAlive: (pid) => alive.has(pid),
+		platform: "linux",
 	};
 	const api = {
 		registerTool: (definition: ToolDef & { name: string }) => tools.set(definition.name, definition),
@@ -234,12 +262,15 @@ function pi(options: { pid?: number; override?: boolean } = {}) {
 			if (!command) throw new Error("/browser not registered");
 			await command.handler(args, ctx(session));
 		},
+		complete: (prefix: string) => commands.get("browser")?.getArgumentCompletions(prefix) ?? null,
 		fire: async (event: string, payload: unknown, session: string): Promise<unknown[]> =>
 			Promise.all((handlers.get(event) ?? []).map((handler) => handler(payload, ctx(session)))),
 	};
 }
 
-const browserCalls = (): string[] => calls.filter((call) => call.command !== "npm").map((call) => call.args.join(" "));
+/** agent-browser commands, without npm and the lookup of Chrome's version. */
+const browserCalls = (): string[] =>
+	calls.filter((call) => call.command !== "npm" && call.args[0] !== "--version").map((call) => call.args.join(" "));
 
 void describe("validateArgs", () => {
 	void it("accepts the allowlisted commands and says which ones act on the page", () => {
@@ -404,9 +435,9 @@ void describe("decideLease", () => {
 		expect(decideLease(lease({ pid: 300 }), me, 2_000, isAlive)).toEqual({ kind: "granted", takeover: true });
 	});
 
-	void it("holds every call while the user signs in, unless that pi is gone", () => {
-		expect(decideLease(lease({ session: "s2", pid: 200, signingIn: true }), me, 2_000, isAlive).kind).toBe("refused");
-		expect(decideLease(lease({ pid: 300, signingIn: true }), me, 2_000, isAlive)).toEqual({ kind: "granted", takeover: true });
+	void it("holds every call while the user has the browser in a window, unless that pi is gone", () => {
+		expect(decideLease(lease({ session: "s2", pid: 200, interacting: true }), me, 2_000, isAlive).kind).toBe("refused");
+		expect(decideLease(lease({ pid: 300, interacting: true }), me, 2_000, isAlive)).toEqual({ kind: "granted", takeover: true });
 	});
 });
 
@@ -420,7 +451,7 @@ void describe("browser tool", () => {
 		expect(opened.text).toContain("[ref=e1]");
 		expect(opened.text).not.toContain("launched browser");
 
-		const env = calls[0]?.env ?? {};
+		const env = calls.find((call) => call.args[0] !== "--version")?.env ?? {};
 		expect(env["AGENT_BROWSER_SESSION"]).toBe("pi");
 		expect(env["AGENT_BROWSER_SOCKET_DIR"]).toBe(join(home, ".agent-browser"));
 		expect(env["AGENT_BROWSER_PROFILE"]).toBe(p.paths.profile);
@@ -607,6 +638,66 @@ void describe("browser tool", () => {
 		]);
 		expect(await p.fire("tool_call", { toolName: "bash", input: { command: "ls" } }, "s1")).toEqual([undefined]);
 	});
+
+	void it("sends headed Chrome's user agent for the installed version, with navigator.webdriver off", async () => {
+		const p = pi();
+		await p.browse("s1", ["open", "https://example.com"]);
+		await p.command("s1", "interact https://example.com/login");
+		await p.command("s1", "close");
+		await p.browse("s1", ["snapshot"]);
+
+		const lookups = calls.filter((call) => call.args[0] === "--version");
+		expect(lookups.map((call) => call.command)).toEqual(["/usr/bin/google-chrome"]);
+		expect(lookups[0]?.env["DEPLOY_API_KEY"]).toBeUndefined();
+		expect(lookups[0]?.env["PATH"]).toBe("/usr/bin");
+		const switches = new Set(calls.filter((call) => call.args[0] !== "--version").map((call) => call.env["AGENT_BROWSER_ARGS"]));
+		expect(switches).toEqual(new Set(["--user-agent=" + LINUX_AGENT + "\n--disable-blink-features=AutomationControlled"]));
+
+		await p.command("s1", "status");
+		expect(p.notes.at(-1)).toContain("User agent: " + LINUX_AGENT);
+	});
+
+	void it("keeps Chrome's own user agent when Chrome's version cannot be read", async () => {
+		chromeVersion = "";
+		const p = pi();
+		await p.browse("s1", ["open", "https://example.com"]);
+		expect(calls.find((call) => call.args[0] === "open")?.env["AGENT_BROWSER_ARGS"]).toBe("--disable-blink-features=AutomationControlled");
+		await p.command("s1", "status");
+		expect(p.notes.at(-1)).toContain("User agent: Chrome's headless default, because Chrome's version could not be read.");
+	});
+
+	void it("follows the Chrome for Testing agent-browser installs", async () => {
+		const browsers = join(home, ".agent-browser", "browsers");
+		await place(join(browsers, "chrome-158.0.8127.88", "chrome"));
+		const p = pi({ chromeOverride: false });
+		await p.browse("s1", ["open", "https://example.com"]);
+		expect(calls.filter((call) => call.args[0] === "--version").map((call) => call.command)).toEqual([join(browsers, "chrome-158.0.8127.88", "chrome")]);
+
+		chromeVersion = "Google Chrome for Testing 159.0.8200.1";
+		await place(join(browsers, "chrome-159.0.8200.1", "chrome-linux64", "chrome"));
+		calls = [];
+		await p.browse("s1", ["snapshot"]);
+		expect(calls.filter((call) => call.args[0] === "--version").map((call) => call.command)).toEqual([
+			join(browsers, "chrome-159.0.8200.1", "chrome-linux64", "chrome"),
+		]);
+		expect(calls.find((call) => call.args[0] === "snapshot")?.env["AGENT_BROWSER_ARGS"]).toContain("Chrome/159.0.0.0 Safari/537.36\n");
+	});
+
+	void it("sets the browser up again when agent-browser relaunches it over new switches", async () => {
+		const p = pi();
+		await p.browse("s1", ["open", "https://example.com"]);
+		calls = [];
+		relaunchNext = true;
+		const clicked = await p.browse("s1", ["click", "@e1"]);
+		expect(browserCalls()).toEqual(["click @e1", "set viewport 1280 800", "stream disable", "tab", "snapshot -i"]);
+		expect(clicked.text).not.toContain("relaunched");
+
+		calls = [];
+		relaunchNext = true;
+		await p.browse("s1", ["snapshot"]);
+		expect(browserCalls()).toEqual(["tab", "set viewport 1280 800", "stream disable", "snapshot", "tab"]);
+	});
+
 });
 
 void describe("/browser", () => {
@@ -642,40 +733,138 @@ void describe("/browser", () => {
 		expect(p.notes.at(-1)).toMatch(/cleared/);
 	});
 
-	void it("login opens a visible window and holds tool calls until /browser close", async () => {
+	void it("interact opens a window and holds tool calls until /browser close", async () => {
 		const p = pi();
-		await p.command("s1", "login https://example.com/login");
-		const headed = calls.filter((call) => call.env["AGENT_BROWSER_HEADED"] === "1").map((call) => call.args.join(" "));
-		expect(headed).toEqual(["set viewport 1280 800", "stream disable", "open https://example.com/login"]);
-		expect((await p.lease())?.signingIn).toBe(true);
-		await expect(p.browse("s1", ["snapshot"])).rejects.toThrow(/signing in/);
+		await p.command("s1", "interact https://example.com/login");
+		const windowCalls = calls.filter((call) => call.env["AGENT_BROWSER_HEADED"] === "1");
+		expect(windowCalls.map((call) => call.args.join(" "))).toEqual(["stream disable", "open https://example.com/login"]);
+		for (const call of windowCalls) {
+			expect(call.env["AGENT_BROWSER_IDLE_TIMEOUT_MS"]).toBeUndefined();
+			expect(call.env["AGENT_BROWSER_NO_XVFB"]).toBe("1");
+		}
+		expect(p.notes.at(-1)).toMatch(/open in a window at https:\/\/example\.com\/login\. Run \/browser close/);
+		expect((await p.lease())?.interacting).toBe(true);
+		await expect(p.browse("s1", ["snapshot"])).rejects.toThrow(/open in a window/);
 
+		calls = [];
+		await p.command("s1", "status");
+		expect(p.notes.at(-1)).toMatch(/open in a window\.[\s\S]*Held by: you, in the window/);
 		await p.command("s1", "close");
+		expect(calls.map((call) => call.env["AGENT_BROWSER_HEADED"])).toEqual(["1", "1"]);
+		expect(p.notes.at(-1)).toMatch(/is closed/);
 		expect(await p.lease()).toBeUndefined();
+
 		calls = [];
 		await p.browse("s1", ["snapshot"]);
-		expect(calls.every((call) => call.env["AGENT_BROWSER_HEADED"] === "0")).toBe(true);
+		expect(browserCalls()[0]).toBe("set viewport 1280 800");
+		expect(calls.every((call) => call.env["AGENT_BROWSER_HEADED"] === "0" && call.env["AGENT_BROWSER_IDLE_TIMEOUT_MS"] === String(IDLE_TIMEOUT_MS))).toBe(
+			true,
+		);
 	});
 
-	void it("login asks before taking the browser from a session that is using it", async () => {
+	void it("interact without a URL opens the page the browser is on, and moves an open window", async () => {
+		const p = pi();
+		await p.browse("s1", ["open", "https://example.com"]);
+		calls = [];
+		await p.command("s1", "interact");
+		expect(browserCalls()).toEqual(["get url", "close", "stream disable", "open https://example.com"]);
+		expect(calls.find((call) => call.args[0] === "get")?.env["AGENT_BROWSER_HEADED"]).toBe("0");
+
+		calls = [];
+		await p.command("s1", "interact https://example.org");
+		expect(browserCalls()).toEqual(["open https://example.org"]);
+		expect(p.notes.at(-1)).toBe("pi's browser window is at https://example.org.");
+		await p.command("s1", "interact");
+		expect(p.notes.at(-1)).toMatch(/already open in a window/);
+	});
+
+	void it("interact asks before taking the browser from a session that is using it", async () => {
 		const first = pi({ pid: 100 });
 		const second = pi({ pid: 200 });
 		await first.browse("s1", ["open", "https://example.com"]);
 		second.answer(false);
-		await second.command("s2", "login https://example.com/login");
+		await second.command("s2", "interact https://example.com/login");
 		expect((await second.lease())?.session).toBe("s1");
 		second.answer(true);
-		await second.command("s2", "login https://example.com/login");
-		expect(await second.lease()).toMatchObject({ session: "s2", signingIn: true });
+		await second.command("s2", "interact https://example.com/login");
+		expect(await second.lease()).toMatchObject({ session: "s2", interacting: true });
+		await first.command("s1", "status");
+		expect(first.notes.at(-1)).toMatch(/Held by: another pi session, in a window/);
 	});
 
-	void it("status reports the owner", async () => {
+	void it("interact refuses what it cannot open before touching the browser", async () => {
 		const p = pi();
+		await p.command("s1", "interact javascript:alert(1)");
+		expect(p.notes.at(-1)).toMatch(/^Usage: \/browser interact \[url\]/);
+		await p.command("s1", "interact " + cookiesUrl());
+		expect(p.notes.at(-1)).toMatch(/off limits/);
+		const headless = pi({ display: false });
+		await headless.command("s1", "interact https://example.com");
+		expect(headless.notes.at(-1)).toMatch(/needs a display/);
+		expect(calls).toEqual([]);
+		expect(await p.lease()).toBeUndefined();
+	});
+
+	void it("interact frees the browser when the window cannot open", async () => {
+		const p = pi();
+		await p.command("s1", "interact https://sandbox.test");
+		expect(p.notes.at(-1)).toMatch(/^Could not open https:\/\/sandbox\.test in a window: [\s\S]*No usable sandbox/);
+		expect(browserCalls().at(-1)).toBe("close");
+		expect(await p.lease()).toBeUndefined();
+	});
+
+	void it("status reports the state and the holder", async () => {
+		const p = pi();
+		await p.command("s1", "");
+		expect(p.notes.at(-1)).toMatch(/not running\.[\s\S]*Held by: no session/);
 		await p.browse("s1", ["open", "https://example.com"]);
 		await p.command("s1", "");
-		expect(p.notes.at(-1)).toMatch(/Running\.[\s\S]*Owner: this session/);
+		expect(p.notes.at(-1)).toMatch(/running headless\.[\s\S]*Tabs:[\s\S]*Held by: this session/);
 		await p.command("s2", "status");
-		expect(p.notes.at(-1)).toMatch(/Owner: another pi session/);
+		expect(p.notes.at(-1)).toMatch(/Held by: another pi session \(pid 100, idle 0 min\)/);
+	});
+
+	void it("refuses unknown subcommands and stray words, and completes its subcommands", async () => {
+		const p = pi();
+		await p.command("s1", "login https://example.com");
+		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
+		await p.command("s1", "close now");
+		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
+		expect(calls).toEqual([]);
+		await p.command("s1", "close");
+		expect(p.notes.at(-1)).toBe("pi's browser was not running.");
+
+		expect(p.complete("")?.map((item) => item.value)).toEqual(["status", "interact", "close", "clear"]);
+		expect(p.complete("in")).toEqual([{ value: "interact", label: "interact", description: expect.stringContaining("window") as unknown as string }]);
+		expect(p.complete("x")).toBeNull();
+	});
+});
+
+void describe("chromeUserAgent", () => {
+	void it("names the platform as Chrome's reduced user agent does", () => {
+		expect(chromeUserAgent("darwin", 158)).toBe(
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+		);
+		expect(chromeUserAgent("linux", 158)).toBe(LINUX_AGENT);
+		expect(chromeUserAgent("win32", 158)).toBeUndefined();
+	});
+});
+
+void describe("chromeExecutable", () => {
+	void it("finds the Chrome agent-browser launches", async () => {
+		const paths = browserPaths({}, home);
+		const browsers = join(home, ".agent-browser", "browsers");
+		expect(await chromeExecutable({}, paths, "linux")).toBeUndefined();
+
+		await place(join(browsers, "chrome-157.0.7000.1", "chrome"));
+		await place(join(browsers, "chrome-158.0.8127.88", "chrome-linux64", "chrome"));
+		await mkdir(join(browsers, "chrome-159.0.8200.1"), { recursive: true });
+		expect(await chromeExecutable({}, paths, "linux")).toBe(join(browsers, "chrome-158.0.8127.88", "chrome-linux64", "chrome"));
+
+		const app = join(browsers, "chrome-158.0.8127.88", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing");
+		await place(app);
+		expect(await chromeExecutable({}, paths, "darwin")).toBe(app);
+		expect(await chromeExecutable({ AGENT_BROWSER_EXECUTABLE_PATH: "/usr/bin/google-chrome" }, paths, "linux")).toBe("/usr/bin/google-chrome");
 	});
 });
 

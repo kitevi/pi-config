@@ -33,6 +33,8 @@ Shell HTTP comes after both, so a page Keenable cannot read no longer sends the 
 | The browser never shows its own files, such as cookies or the password vault's key | [Local files](#local-files) and the [Guard](#guard) |
 | One instance, which the model cannot multiply | One agent-browser session, a lease, and the guard ([One instance](#one-instance), [Guard](#guard)) |
 | Headless, with logins that survive restarts | `AGENT_BROWSER_HEADED=0` and a persistent profile ([Storage](#storage)) |
+| Pages see a regular Chrome, not a headless or automated one | Headed Chrome's user agent, and `navigator.webdriver` off ([How pages see it](#how-pages-see-it)) |
+| The user can take over what the model cannot do, such as a sign-in with 2FA or a CAPTCHA | `/browser interact` opens the browser in a window ([Commands for the user](#commands-for-the-user)) |
 | The user can wipe everything in one step | `/browser clear` ([Commands for the user](#commands-for-the-user)) |
 | Small models do not have to remember page state | Every action returns the open tabs and a fresh snapshot |
 | Works for text-only and vision models | Text snapshots to act on; screenshots as files that `image()` shows |
@@ -45,7 +47,7 @@ Shell HTTP comes after both, so a page Keenable cannot read no longer sends the 
 - The lease names the pi session that holds the browser and that pi's process ID. Another session's call is refused while the holder's process is alive and it used the browser within the last 10 minutes (`LEASE_IDLE_MS`); the refusal tells the model to stop and tell the user. The same session in a second live pi process counts as another holder, and sessions of the same pi process share it. An idle or dead holder is taken over, and a takeover closes the browser first, so the new holder never inherits the old page; the same session resumed after its old process died keeps the page.
 - A call that would be refused is refused before anything is installed. The lease is taken only after agent-browser is in place, so a long first install never counts as idle time, and a failed install takes no lease.
 - When the holding session ends, `session_shutdown` releases the lease, and on `quit` it also closes the browser. `reload` keeps both.
-- agent-browser shuts the browser down after 30 minutes without commands (`AGENT_BROWSER_IDLE_TIMEOUT_MS`).
+- agent-browser shuts the browser down after 30 minutes without commands (`AGENT_BROWSER_IDLE_TIMEOUT_MS`). A `/browser interact` window has no timeout and stays until `/browser close` ([Commands for the user](#commands-for-the-user)).
 - The lease is a series of files, `lease-<n>.json`, of which the highest number counts. A change writes the next number with `link()`, which fails when another process wrote that number first; the change is then decided again from the newer lease. No lock exists that a dying process could leave behind, and the two newest files are kept.
 
 ## What the model can run
@@ -79,10 +81,46 @@ agent-browser treats a bare path such as `/etc/hosts` as a web address, not a fi
 
 ## After a launch
 
-Before the first command of a launch, the extension sets the viewport to 1280×800 and runs `stream disable`:
+Before the first command of a launch, the extension sets the viewport to 1280×800 and runs `stream disable`; a `/browser interact` window gets only `stream disable`, so the page follows the window's size:
 
 - agent-browser's default headless viewport is 1280×577. At 1280×800 a screenshot costs DeepSeek V4.1 Flash about 580 input tokens, by its technical report's 14-pixel patches merged 3×3.
 - Every agent-browser session starts a WebSocket server on localhost that streams frames and accepts mouse and keyboard input. Nothing in pi uses it.
+
+## How pages see it
+
+Headless Chrome names itself in its user agent, and Chrome driven over DevTools sets `navigator.webdriver`. On 2026-11-27, Chrome for Testing 158 as agent-browser launches it on macOS showed pages:
+
+| Signal | Headless | Headed |
+|---|---|---|
+| `navigator.userAgent` | `HeadlessChrome/158.0.0.0` | `Chrome/158.0.0.0` |
+| `navigator.webdriver` | `true` | `true` |
+| `screen` | 800×600 | the display's size |
+| Client-hint brands, WebGL renderer (the Mac's GPU), plugins, `outerHeight - innerHeight` | the same | the same |
+
+Every launch, headless or the `/browser interact` window, passes Chrome two switches in `AGENT_BROWSER_ARGS`, one per line:
+
+- `--user-agent` with the string headed Chrome sends: `Mozilla/5.0 (<platform>) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<major>.0.0.0 Safari/537.36`, with the platform of Chrome's reduced user agent, `Macintosh; Intel Mac OS X 10_15_7` on macOS and `X11; Linux x86_64` on Linux. `<major>` comes from `--version` of the Chrome agent-browser launches: `AGENT_BROWSER_EXECUTABLE_PATH`, else the Chrome for Testing in the `~/.agent-browser/browsers/chrome-*` directory whose name sorts last, as agent-browser picks it. `--version` runs once per Chrome binary, with the system variables only. A Chrome switch also reaches workers, which agent-browser's DevTools override, `AGENT_BROWSER_USER_AGENT`, leaves out. When the version cannot be read, Chrome keeps its own user agent, and `/browser status` says so.
+- `--disable-blink-features=AutomationControlled`, which turns `navigator.webdriver` off.
+
+agent-browser relaunches a running browser when these switches change, as after a Chrome update, and reports `relaunched browser` on stderr. The extension then sets the viewport and the stream up again, as after a launch.
+
+The same day, each setup in a fresh profile:
+
+| Setup | boomkat.com | scrapingcourse.com's Cloudflare challenge |
+|---|---|---|
+| Headless, Chrome's own user agent | "Just a moment..." | "Just a moment..." |
+| Headless, headed user agent | passed | "Just a moment..." |
+| Headless, headed user agent, `navigator.webdriver` off | passed | passed |
+| Headed | passed | "Just a moment..." |
+| Headed, `navigator.webdriver` off | passed | passed |
+
+A window adds nothing these checks see, and on macOS no window stays out of the user's way:
+
+- Chrome takes focus whenever it shows a window. A copy of Chrome for Testing marked `LSBackgroundOnly` never does, but its window stays on screen.
+- macOS keeps at least 40 pixels of any window on screen.
+- A minimized window, or one hidden through AppleScript, makes Chrome report the page hidden: `requestAnimationFrame` stops, lazy images stay unloaded, and `outerWidth` reads 0.
+
+On Linux, agent-browser runs a headed Chrome on a private Xvfb display when no `DISPLAY` is set, but these checks do not need it.
 
 ## Guard
 
@@ -111,10 +149,14 @@ The data lives outside `~/.pi`, so deleting `~/.pi` to rebuild the configuration
 
 ## Commands for the user
 
-- `/browser` or `/browser status`: whether it runs, its tabs, and which session holds it.
-- `/browser close`: closes it and frees it for any session. Logins stay in the profile.
-- `/browser login <url>`: reopens the profile in a visible window at the URL, for a sign-in the model cannot do, such as SSO or 2FA. When another session used the browser within the last 10 minutes, it asks before taking it over. Tool calls wait until `/browser close`; the next call starts headless with the login in the profile.
+- `/browser` or `/browser status`: whether it runs, headless or in a window, its tabs, which session holds it, and the user agent it sends.
+- `/browser interact [url]`: reopens the profile in a visible window, at the URL or, without one, at the page the browser is on, for what the model cannot do: a sign-in with SSO or 2FA, a CAPTCHA, a cookie wall. The URL is http(s) or `file:`, except into the browser's own files. When another session used the browser within the last 10 minutes, it asks before taking it over. Tool calls wait until `/browser close`, and the next one starts headless with what the user did kept in the profile; the tool description tells the model to ask for `/browser interact` when a page needs a person. With the window open, `/browser interact <url>` moves it to the URL. If the window cannot open, the browser is closed and freed again.
+- `/browser close`: closes it, window included, and frees it for any session. Logins stay in the profile.
 - `/browser clear`: after a confirmation, closes it and deletes what the Storage table marks.
+
+Unknown subcommands and extra words get the usage line; completion lists the four subcommands with a description each.
+
+A window is the user's: agent-browser's default idle timeout never closes a headed browser, and the extension sets none for one. agent-browser applies the idle timeout to a running browser, so every call made while the window is open, `/browser status` and `/browser close` included, carries the window's settings, or a headless one would bring the 30-minute timeout back.
 
 ## Install and updates
 
@@ -133,13 +175,13 @@ On Linux:
 
 - Ubuntu 23.10 and later restrict unprivileged user namespaces through AppArmor, so the Chrome that agent-browser downloads cannot start its sandbox there (`No usable sandbox!`). Install Google Chrome from Google's .deb package and start pi with `AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome`, the one agent-browser variable the extension passes on, or add an AppArmor profile for the downloaded Chrome. Ubuntu's Chromium is a snap, and a snap cannot use a profile in a hidden directory such as `~/.local/share`.
 - A minimal install can lack Chrome's system libraries. Run `~/.cache/pi-browser/node_modules/.bin/agent-browser install --with-deps` in a terminal; it uses sudo, and the guard keeps pi from running it.
-- `/browser login` needs a display.
+- `/browser interact` needs a display: without `DISPLAY` or `WAYLAND_DISPLAY` it says so instead of opening a window. `AGENT_BROWSER_NO_XVFB=1` keeps agent-browser from opening a window on a virtual display nobody sees, which it otherwise does for a headed launch without `DISPLAY`.
 
 When Chrome fails with either error, the tool result tells the model which of these fixes to pass on to the user.
 
 ## Verification
 
-`tests/browser.test.ts` covers the allowlist, local files and the tab checks, the guard, the lease decisions and two sessions racing for it, the tool flow against a simulated agent-browser, the Linux launch hints, `/browser`, and the install and update rules. It runs no pi session, model, or browser; `tests/pi-runtime.integration.test.ts` loads the extension into pi's real extension loader.
+`tests/browser.test.ts` covers the allowlist, local files and the tab checks, the guard, the lease decisions and two sessions racing for it, the tool flow against a simulated agent-browser, the Chrome switches and the version their user agent follows, relaunches, the Linux launch hints, `/browser` and its window, and the install and update rules. It runs no pi session, model, or browser; `tests/pi-runtime.integration.test.ts` loads the extension into pi's real extension loader.
 
 On 2026-11-27, `coralbricks/deepseek-v4.1-flash-fast` ran each prompt in a fresh `pi -p` session:
 
@@ -164,11 +206,12 @@ The routing rule was checked the same way, one fresh `pi -p` session per prompt,
 | Check how example.com looks visually by screenshotting it | `browser` directly, then `image(await tools.read(...))` |
 | What is the latest Node.js LTS version? | Keenable search and fetch; `browser` never opened |
 
-Opening boomkat.com, which sits behind a Cloudflare challenge, still stops at "Verify you are human": the rule keeps `browser` off ordinary public lookups, and no rule makes it pass a challenge.
+Opening boomkat.com, which sits behind a Cloudflare challenge, stopped at "Verify you are human" until the browser sent headed Chrome's user agent ([How pages see it](#how-pages-see-it)). The routing rule still keeps `browser` off ordinary public lookups.
 
-A launch with the extension's environment confirmed that Chrome runs with `--headless=new` and `--user-data-dir` set to the profile. `/browser login`, which opens a window, was not exercised live.
+A launch with the extension's environment confirmed that Chrome runs with `--headless=new` and `--user-data-dir` set to the profile. A later launch through the extension's own code, in a scratch profile, confirmed both switches from [How pages see it](#how-pages-see-it) on the Chrome process: httpbin.org received `Chrome/158.0.0.0` with the platform intact, and scrapingcourse.com's Cloudflare challenge passed. `/browser interact` ran the same way the same day, its window on the screen: without a URL it reopened the page the headless browser was on, with no idle timeout and `AGENT_BROWSER_NO_XVFB=1`; a tool call during it was refused; `/browser interact <url>` moved the window without a relaunch; `/browser status` and `/browser close` ran in the window's mode; and the next tool call started headless at 1280×800. Resized to 800×600, the window's screenshot measured 800×457 CSS pixels, so its page follows the window.
 
 ## Limits
 
 - The profile keeps whatever the user signs in to, and a page that injects instructions could steer the model while those logins are active. Content boundaries help but are not a wall, and agent-browser's domain allowlist cannot be combined with a persistent profile. Keep the profile to development and test accounts. Page text the model reads also goes to the model provider and into pi's session files.
+- Pages can still tell an automated browser by other means, such as DevTools side effects, behavior, or the network's reputation, so stricter bot checks than those in [How pages see it](#how-pages-see-it) may still stop it.
 - While it runs, Chrome listens for DevTools on a random localhost port (`--remote-debugging-port=0`), as every CDP-driven browser does; local processes of the same user can connect to it.
