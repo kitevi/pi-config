@@ -35,11 +35,13 @@ Context7 (`mcp__context7__resolve_library_id`, `mcp__context7__query_docs`) and 
 
 Use Context7 for library and API documentation. Resolve the library, then query its docs.
 
-Use Keenable first for public web search and reading public pages. Pass `max_age_hours: 0` when a page changes often or the indexed copy is missing or stale, and repair argument errors before giving up on a call.
+Use Keenable to search the web and to read web pages. Its indexed copy can be weeks old: pass `max_age_hours: 0` when the page may have changed, and repair argument errors before giving up on a call.
 
-Use `browser` directly when a task needs a real browser — interacting with a page (clicking, filling forms, scrolling), checking layout or taking screenshots, opening `localhost` or `file:` pages, or using a signed-in session. Also switch to `browser` when a live Keenable fetch (`max_age_hours: 0`) fails, gets blocked, or returns empty or incomplete content (such as a JS-rendered page or stripped UI).
+pi's `browser` is disabled until the user runs `/browser enable`; while it is enabled, use it to read and act on web pages, and keep Keenable for web search. While it is disabled, when a task needs a real browser (clicking or filling in a page, a screenshot or layout check, a `localhost`, `file:`, test, or signed-in page, or a page Keenable cannot read), say so and suggest `/browser enable`.
 
-Use shell HTTP only after Keenable and `browser` cannot satisfy the lookup (or when you need raw headers, status codes, or non-HTML responses), and state why. For that shell fallback, use `curl -A "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot" <url>`. If access is blocked, report the block.
+Get each page's text once and search it in the same script, rather than fetching the same URL again with other options; to read a long page over several calls, keep its text with `store()` and `load()`. Sites name things their own way: read the page's headings and section labels before deciding something is missing, and treat a heading that means what the user asked for as the answer. Once a page answers the question, answer it; do not check other pages for confirmation or collect details the user did not ask for. When a page did not answer, do not fetch it again or guess URLs. Say what you could not confirm.
+
+Use shell HTTP only after Keenable, and `browser` while the user has it enabled, cannot satisfy the lookup (or when you need raw headers, status codes, or non-HTML responses), and state why. For that shell fallback, use `curl -A "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot" <url>`. If access is blocked, report the block.
 
 # Code search
 

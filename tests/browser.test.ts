@@ -8,6 +8,7 @@ import {
 	type Lease,
 	type RunOptions,
 	type RunResult,
+	ENABLED_ENTRY,
 	IDLE_TIMEOUT_MS,
 	KEEP_SCREENSHOTS,
 	LEASE_IDLE_MS,
@@ -35,13 +36,24 @@ interface Content {
 	data?: string;
 }
 
+interface Entry {
+	type: string;
+	customType: string;
+	data?: unknown;
+}
+
+interface Sessions {
+	getSessionId(): string;
+	getBranch(): Entry[];
+}
+
 interface ToolDef {
 	execute(
 		toolCallId: string,
 		params: { args: string[] },
 		signal: AbortSignal | undefined,
 		onUpdate: undefined,
-		ctx: { sessionManager: { getSessionId(): string }; cwd: string },
+		ctx: { sessionManager: Sessions; cwd: string },
 	): Promise<{ content: Content[] }>;
 }
 
@@ -51,11 +63,11 @@ interface Ui {
 }
 
 interface CommandDef {
-	handler(args: string, ctx: { sessionManager: { getSessionId(): string }; hasUI: boolean; ui: Ui; cwd: string }): Promise<void>;
+	handler(args: string, ctx: { sessionManager: Sessions; hasUI: boolean; ui: Ui; cwd: string; isIdle(): boolean }): Promise<void>;
 	getArgumentCompletions(prefix: string): Array<{ value: string; label: string; description?: string }> | null;
 }
 
-type Handler = (event: unknown, ctx: { sessionManager: { getSessionId(): string }; cwd: string }) => unknown;
+type Handler = (event: unknown, ctx: { sessionManager: Sessions; cwd: string }) => unknown;
 
 let root: string;
 let home: string;
@@ -203,8 +215,21 @@ async function npm(args: readonly string[]): Promise<RunResult> {
 }
 
 /** One pi process with the extension loaded. */
-function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolean; display?: boolean } = {}) {
+function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolean; display?: boolean; enabled?: boolean } = {}) {
 	const tools = new Map<string, ToolDef>();
+	// Each session's branch, which holds the user's /browser enable unless enabled is false.
+	const branches = new Map<string, Entry[]>();
+	const branch = (session: string): Entry[] => {
+		let entries = branches.get(session);
+		if (!entries) {
+			entries = options.enabled === false ? [] : [{ type: "custom", customType: ENABLED_ENTRY, data: { enabled: true } }];
+			branches.set(session, entries);
+		}
+		return entries;
+	};
+	let current = "";
+	const messages: Array<{ customType: string; content: string; display: boolean }> = [];
+	const userMessages: string[] = [];
 	const commands = new Map<string, CommandDef>();
 	const handlers = new Map<string, Handler[]>();
 	const env: Record<string, string> = {
@@ -230,14 +255,18 @@ function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolea
 		registerTool: (definition: ToolDef & { name: string }) => tools.set(definition.name, definition),
 		registerCommand: (name: string, definition: CommandDef) => commands.set(name, definition),
 		on: (event: string, handler: Handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
+		appendEntry: (customType: string, data?: unknown) => void branch(current).push({ type: "custom", customType, data }),
+		sendMessage: (message: { customType: string; content: string; display: boolean }) => void messages.push(message),
+		sendUserMessage: (text: string) => void userMessages.push(text),
 	};
 	register(api as never, deps);
 	const notes: string[] = [];
 	let confirmAnswer = true;
 	const ctx = (session: string) => ({
-		sessionManager: { getSessionId: () => session },
+		sessionManager: { getSessionId: () => session, getBranch: () => branch(session) },
 		cwd: root,
 		hasUI: true,
+		isIdle: () => true,
 		ui: {
 			notify: (text: string) => void notes.push(text),
 			confirm: async () => confirmAnswer,
@@ -260,11 +289,17 @@ function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolea
 		command: async (session: string, args: string): Promise<void> => {
 			const command = commands.get("browser");
 			if (!command) throw new Error("/browser not registered");
+			current = session;
 			await command.handler(args, ctx(session));
 		},
 		complete: (prefix: string) => commands.get("browser")?.getArgumentCompletions(prefix) ?? null,
-		fire: async (event: string, payload: unknown, session: string): Promise<unknown[]> =>
-			Promise.all((handlers.get(event) ?? []).map((handler) => handler(payload, ctx(session)))),
+		branch,
+		messages,
+		userMessages,
+		fire: async (event: string, payload: unknown, session: string): Promise<unknown[]> => {
+			current = session;
+			return Promise.all((handlers.get(event) ?? []).map((handler) => handler(payload, ctx(session))));
+		},
 	};
 }
 
@@ -282,6 +317,7 @@ void describe("validateArgs", () => {
 			[["fill", "@e2", "--", "--literal text"], true],
 			[["find", "role", "button", "click", "--name", "Save"], true],
 			[["get", "text", "@e1"], false],
+			[["read", "--max-output", "100000"], false],
 			[["screenshot", "--annotate"], false],
 			[["screenshot", "@e4"], false],
 			[["tab"], false],
@@ -326,6 +362,41 @@ void describe("validateArgs", () => {
 			["--cdp", "9222"],
 		];
 		for (const args of refused) expect(validateArgs(args).ok, args.join(" ")).toBe(false);
+	});
+});
+
+void describe("enabling the browser", () => {
+	void it("refuses every call until /browser enable, and again after /browser disable", async () => {
+		const p = pi({ enabled: false });
+		await expect(p.browse("s1", ["open", "https://example.com"])).rejects.toThrow(/only the user can enable it, with \/browser enable/);
+		expect(browserCalls()).toEqual([]);
+
+		await p.command("s1", "enable");
+		expect(p.branch("s1")).toEqual([{ type: "custom", customType: ENABLED_ENTRY, data: { enabled: true } }]);
+		expect(p.messages).toEqual([{ customType: "browser", content: expect.stringContaining("tools.browser({ args: [...] })") as unknown as string, display: false }]);
+		expect(p.notes.at(-1)).toMatch(/enabled in this session/);
+		expect((await p.browse("s1", ["open", "https://example.com"])).text).toContain("Example Domain");
+		await expect(p.browse("s2", ["snapshot"])).rejects.toThrow(/disabled in this session/);
+		await p.command("s1", "enable");
+		expect(p.notes.at(-1)).toMatch(/already enabled/);
+		expect(p.branch("s1")).toHaveLength(1);
+		await p.command("s1", "status");
+		expect(p.notes.at(-1)).toMatch(/^This session: enabled/);
+
+		await p.command("s1", "disable");
+		expect(p.branch("s1").at(-1)).toEqual({ type: "custom", customType: ENABLED_ENTRY, data: { enabled: false } });
+		expect(p.messages.at(-1)?.content).toMatch(/disabled pi's browser/);
+		await expect(p.browse("s1", ["snapshot"])).rejects.toThrow(/disabled in this session/);
+		await p.command("s1", "status");
+		expect(p.notes.at(-1)).toMatch(/^This session: disabled/);
+		expect(p.userMessages).toEqual([]);
+	});
+
+	void it("sends the text after /browser enable to the model as the user's request", async () => {
+		const p = pi({ enabled: false });
+		await p.command("s1", "enable  check that example.com shows its new heading");
+		expect(p.branch("s1")).toHaveLength(1);
+		expect(p.userMessages).toEqual(["check that example.com shows its new heading"]);
 	});
 });
 
@@ -827,14 +898,14 @@ void describe("/browser", () => {
 	void it("refuses unknown subcommands and stray words, and completes its subcommands", async () => {
 		const p = pi();
 		await p.command("s1", "login https://example.com");
-		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
+		expect(p.notes.at(-1)).toBe("Usage: /browser [status | enable [request] | disable | interact [url] | close | clear]");
 		await p.command("s1", "close now");
-		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
+		expect(p.notes.at(-1)).toBe("Usage: /browser [status | enable [request] | disable | interact [url] | close | clear]");
 		expect(calls).toEqual([]);
 		await p.command("s1", "close");
 		expect(p.notes.at(-1)).toBe("pi's browser was not running.");
 
-		expect(p.complete("")?.map((item) => item.value)).toEqual(["status", "interact", "close", "clear"]);
+		expect(p.complete("")?.map((item) => item.value)).toEqual(["status", "enable", "disable", "interact", "close", "clear"]);
 		expect(p.complete("in")).toEqual([{ value: "interact", label: "interact", description: expect.stringContaining("window") as unknown as string }]);
 		expect(p.complete("x")).toBeNull();
 	});
