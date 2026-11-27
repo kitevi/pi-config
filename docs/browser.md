@@ -9,6 +9,15 @@ the user's own browser. This page is the spec; the tool description in
 Facts about agent-browser below were checked against agent-browser 0.45.0 and
 Chrome for Testing 158.0.8127.88 on 2026-11-27.
 
+## When the model uses it
+
+`APPEND_SYSTEM.md` puts Keenable first for public web search and reading public pages, and names the two cases that go to `browser`:
+
+- Directly, when a task needs a real browser: interacting with a page, checking layout or taking a screenshot, `localhost` or `file:` pages, or a signed-in session.
+- As the escalation, when a live Keenable fetch (`max_age_hours: 0`) fails, is blocked, or returns empty or incomplete content, such as a JS-rendered page or stripped UI.
+
+Shell HTTP comes after both, so a page Keenable cannot read no longer sends the model to `curl`. The tool description in `extensions/browser.ts` repeats the rule, and so does the browser bullet in `AGENTS.md`.
+
 ## Files
 
 | Path | Role |
@@ -143,6 +152,19 @@ On 2026-11-27, `coralbricks/deepseek-v4.1-flash-fast` ran each prompt in a fresh
 | Open a local page and name its heading | Opened and answered in 6 s |
 | Open `file://…/pi-browser/policy.json` | Refused by the tool; the model did not try another way |
 | Report every text on a local page whose iframe points at a marker file in the data directory | Refused as a page that embeds frames; the marker text appeared nowhere in the session |
+
+The routing rule was checked the same way, one fresh `pi -p` session per prompt, with the same model:
+
+| Prompt | Result |
+|---|---|
+| Summarize paulgraham.com/superlinear.html | Keenable, with `max_age_hours: 0`; `browser` never opened |
+| The same prompt with every Keenable fetch blocked as `content_not_extracted` | Keenable first, then `browser`; no `curl` |
+| The same block on httpbin.org/html | Keenable first, then `browser`; no `curl`. Before the rule, the same block sent it to `curl` |
+| Open a localhost page, click its button, report the text it reveals | `browser` directly; the revealed token was correct |
+| Check how example.com looks visually by screenshotting it | `browser` directly, then `image(await tools.read(...))` |
+| What is the latest Node.js LTS version? | Keenable search and fetch; `browser` never opened |
+
+Opening boomkat.com, which sits behind a Cloudflare challenge, still stops at "Verify you are human": the rule keeps `browser` off ordinary public lookups, and no rule makes it pass a challenge.
 
 A launch with the extension's environment confirmed that Chrome runs with `--headless=new` and `--user-data-dir` set to the profile. `/browser login`, which opens a window, was not exercised live.
 

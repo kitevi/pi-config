@@ -31,9 +31,15 @@ page through the file:
 
 # Web and documentation tools
 
-Use Context7 for library and API documentation. Resolve the library, then query its docs. Use Keenable for web search and page fetching. Pass `live: true` to the fetch when a page is missing or stale, and repair argument errors before giving up on a call. Use shell HTTP only after those tools cannot satisfy the lookup, and state why.
+Context7 (`mcp__context7__resolve_library_id`, `mcp__context7__query_docs`) and Keenable (`mcp__keenable__search_web_pages`, `mcp__keenable__fetch_page_content`) are unlisted MCP tools in codemode; inspect an unfamiliar one with `describeTool(name)` before calling it.
 
-For that shell fallback, use `curl -A "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot" <url>`. If access is blocked, report the block.
+Use Context7 for library and API documentation. Resolve the library, then query its docs.
+
+Use Keenable first for public web search and reading public pages. Pass `max_age_hours: 0` when a page changes often or the indexed copy is missing or stale, and repair argument errors before giving up on a call.
+
+Use `browser` directly when a task needs a real browser — interacting with a page (clicking, filling forms, scrolling), checking layout or taking screenshots, opening `localhost` or `file:` pages, or using a signed-in session. Also switch to `browser` when a live Keenable fetch (`max_age_hours: 0`) fails, gets blocked, or returns empty or incomplete content (such as a JS-rendered page or stripped UI).
+
+Use shell HTTP only after Keenable and `browser` cannot satisfy the lookup (or when you need raw headers, status codes, or non-HTML responses), and state why. For that shell fallback, use `curl -A "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot" <url>`. If access is blocked, report the block.
 
 # Code search
 

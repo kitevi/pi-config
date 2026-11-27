@@ -41,7 +41,7 @@ Declares the desired state of `~/.pi/agent/` for the pi coding agent; `npm run s
 - `extensions/settle-compact.ts` compacts once the agent settles at 90% or more of the model window; `npm:@sting8k/pi-vcc` writes the summary without an LLM call (`pi-vcc-config.json`).
 - `APPEND_SYSTEM.md` makes the first tool call of every code search use a repository's own code-search tool, which then holds for the whole session, else `code_search` (`extensions/code-search.ts`), and leaves literal text to grep. `code_search` runs probe without an index and downloads it on first use, never during reconciliation — see `docs/code-search.md`.
 - `skills/codebase-search` is hidden from the model (`disable-model-invocation: true`): it runs codebase-memory-mcp through its POSIX sh wrapper `scripts/cbm` only after the user types `/skill:codebase-search`, and its graph then replaces `code_search` for that session — see `docs/codebase-search.md`.
-- `extensions/browser.ts` gives pi one headless Chrome through agent-browser, with a persistent profile in `~/.local/share/pi-browser/` and one pi session holding it at a time; its guard blocks other browser launches and the browser's files, and `/browser clear` wipes its data — see `docs/browser.md`.
+- `extensions/browser.ts` gives pi one headless Chrome through agent-browser, with a persistent profile in `~/.local/share/pi-browser/` and one pi session holding it at a time; its guard blocks other browser launches and the browser's files, and `/browser clear` wipes its data. `APPEND_SYSTEM.md` keeps Keenable first for public pages and sends `browser` the interactive, local, signed-in, and Keenable-unreadable cases — see `docs/browser.md`.
 
 ## External references
 

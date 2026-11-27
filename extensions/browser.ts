@@ -121,6 +121,7 @@ const BLOCKED_SCHEMES = /^(?:javascript|chrome|chrome-untrusted|chrome-extension
 
 const DESCRIPTION =
 	"Drives pi's own headless Chrome through agent-browser: one shared instance with a persistent profile, separate from the user's browser. " +
+	"Use it for interactive pages, layout checks or screenshots, localhost or file: pages, signed-in sessions, or when a live Keenable fetch fails, is blocked, or misses JS-rendered content; use Keenable first for ordinary public web search and reading. " +
 	'Pass one command per call as words in args, e.g. ["open","https://example.com"], ["click","@e3"], ["fill","@e2","hello"], ["press","Enter"], ' +
 	'["select","@e4","Blue"], ["scroll","down","600"], ["wait","--text","Saved"], ["find","role","button","click","--name","Save"], ' +
 	'["get","text","@e5"], ["read"], ["snapshot"], ["tab"], ["tab","new","https://example.com"], ["screenshot","--annotate"], ["auth","login","myapp"], ["close"]. ' +
