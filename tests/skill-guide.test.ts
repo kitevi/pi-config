@@ -1,3 +1,4 @@
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { assert } from "vitest";
 import { describe, it } from "vitest";
 import {
@@ -13,6 +14,12 @@ import {
 const plainTheme = {
 	bold: (text: string) => text,
 	fg: (_color: string, text: string) => text,
+};
+
+// Wraps every styled span in escape codes, so a width check that counted them would fail.
+const ansiTheme = {
+	bold: (text: string) => `\x1b[1m${text}\x1b[22m`,
+	fg: (_color: string, text: string) => `\x1b[38;5;75m${text}\x1b[39m`,
 };
 
 const config: SkillGuideConfig = {
@@ -132,7 +139,6 @@ const guideComponent = (state: HarnessState): { render: (width: number) => reado
 	return renderer({ customType: "guide" }, {}, plainTheme) as { render: (width: number) => readonly string[] };
 };
 
-const loadedCount = (line: string | undefined): number => Number(/· (\d+) loaded/.exec(line ?? "")?.[1]);
 
 void describe("skill guide config", () => {
 	void it("applies defaults and accepts summary overrides", () => {
@@ -140,7 +146,7 @@ void describe("skill guide config", () => {
 			summaryOverrides: { "code-review": "Review a diff." },
 		});
 
-		assert.strictEqual(parsed.title, "Skill index");
+		assert.strictEqual(parsed.title, "Skills · when to use each");
 		assert.strictEqual(parsed.showOnStartup, true);
 		assert.strictEqual(parsed.maxSummaryLength, 30);
 		assert.strictEqual(parsed.summaryOverrides["code-review"], "Review a diff.");
@@ -148,7 +154,7 @@ void describe("skill guide config", () => {
 		assert.deepStrictEqual(parsed.pinnedSkills, []);
 	});
 
-	void it("keeps every configured summary within the display budget", () => {
+	void it("keeps every configured summary a short when clause", () => {
 		const configured = loadSkillGuideConfig();
 
 		assert.strictEqual(configured.maxSummaryLength, 30);
@@ -156,6 +162,7 @@ void describe("skill guide config", () => {
 		assert.deepStrictEqual(configured.pinnedSkills, []);
 		for (const [skill, summary] of Object.entries(configured.summaryOverrides)) {
 			assert.ok(summary.length <= 30, `${skill} summary is ${summary.length} characters`);
+			assert.notMatch(summary, /[.!?]$/, `${skill} summary should complete "use it when", not end a sentence`);
 		}
 	});
 
@@ -170,9 +177,9 @@ void describe("skill guide config", () => {
 
 void describe("skill guide entries", () => {
 	void it.each([
-		{ skill: "planning", summary: "Feature needs a plan first." },
-		{ skill: "show-me", summary: "Explain with visuals." },
-		{ skill: "tdd", summary: "Bug fix, failing test first." },
+		{ skill: "planning", summary: "a feature needs a plan first" },
+		{ skill: "show-me", summary: "a picture would help" },
+		{ skill: "tdd", summary: "a bug needs a test first" },
 	])("shows $skill with the default guide summary", ({ skill, summary }) => {
 		const entries = collectSkillGuideEntries(
 			[
@@ -246,40 +253,61 @@ void describe("skill guide entries", () => {
 });
 
 void describe("skill guide text", () => {
-	void it("renders a heading, one line per skill, and the footer", () => {
-		const entries = collectSkillGuideEntries(commands, config);
-		const lines = renderSkillGuideLines(entries, config, plainTheme);
+	const entries = collectSkillGuideEntries(commands, config);
+	const rows = (lines: string[]): string[] => lines.filter((line) => line.startsWith("   ") && !line.startsWith("     "));
 
-		assert.match(lines[0] ?? "", /◆ Skill index · 2 loaded/);
-		assert.strictEqual(lines.length, entries.length + 3);
-		assert.ok(
-			lines.some((line) => line.startsWith("  /skill:code-review") && line.includes("Review a diff vs its spec.")),
-			"expected the padded command and its summary on one line",
+	void it("puts each skill on one row, names in a column and when text beside them, when the terminal fits", () => {
+		const lines = renderSkillGuideLines(entries, config, plainTheme, 100);
+
+		assert.strictEqual(lines[0], " Skill index");
+		assert.deepStrictEqual(rows(lines), [
+			`   code-review${" ".repeat(20)}Review a diff vs its spec.`,
+			"   improve-codebase-architecture  Scan a codebase for…",
+		]);
+		const summaryColumns = entries.map((entry) => lines.find((line) => line.includes(entry.summary))?.indexOf(entry.summary));
+		assert.strictEqual(new Set(summaryColumns).size, 1, "expected the when text to line up");
+		assert.deepStrictEqual(lines.slice(-2), ["", " /skill:<name> runs one · /guide shows this again"]);
+	});
+
+	void it("stacks each when text under its name when the columns do not fit", () => {
+		const lines = renderSkillGuideLines(entries, config, plainTheme, 40);
+		const nameLine = lines.indexOf("   code-review");
+
+		assert.ok(nameLine > 0, "expected the name alone on its line");
+		assert.strictEqual(lines[nameLine + 1], "     Review a diff vs its spec.");
+		assert.deepStrictEqual(lines.slice(-2), [" /skill:<name> runs one", " /guide shows this again"]);
+	});
+
+	void it("never renders a line wider than the terminal", () => {
+		const many = collectSkillGuideEntries(
+			[
+				...commands,
+				{
+					name: "skill:a-skill-name-longer-than-a-small-terminal",
+					description: "Supercalifragilisticexpialidocious words do not fit either.",
+					source: "skill",
+					sourceInfo: {},
+				},
+			] as never[],
+			config,
 		);
-		assert.strictEqual(lines.at(-1), "/guide inserts this again · edit extensions/skill-guide.ts");
-		for (const entry of entries) {
-			assert.ok(
-				lines.some((line) => line.startsWith(`  ${entry.command} `)),
-				`expected ${entry.command} on its own line, untruncated`,
-			);
+
+		for (let width = 1; width <= 120; width++) {
+			for (const line of renderSkillGuideLines(many, config, ansiTheme, width)) {
+				assert.ok(visibleWidth(line) <= width, `width ${width}: ${JSON.stringify(line)}`);
+			}
 		}
 	});
 
-	void it("pads the command column so the summaries line up", () => {
-		const entries = collectSkillGuideEntries(commands, config);
-		const lines = renderSkillGuideLines(entries, config, plainTheme);
-		const summaryColumns = lines
-			.filter((line) => line.startsWith("  /skill:"))
-			.map((line) => line.indexOf("Review") >= 0 ? line.indexOf("Review") : line.indexOf("Scan"));
-
-		assert.strictEqual(new Set(summaryColumns).size, 1);
-	});
-
 	void it("says so when no skill is loaded", () => {
-		const lines = renderSkillGuideLines([], config, plainTheme);
+		const lines = renderSkillGuideLines([], config, plainTheme, 100);
 
-		assert.match(lines[0] ?? "", /· 0 loaded/);
-		assert.strictEqual(lines.length, 3);
+		assert.deepStrictEqual(lines, [
+			" Skill index",
+			"   no skills loaded",
+			"",
+			" /skill:<name> runs one · /guide shows this again",
+		]);
 	});
 });
 
@@ -340,10 +368,11 @@ void describe("skill guide extension", () => {
 		await emit("session_start", { reason: "startup" });
 		const component = guideComponent(state);
 
-		assert.strictEqual(loadedCount(component.render(100)[0]), 2);
+		const hasLateSkill = (): boolean => component.render(100).some((line) => line.startsWith("   late-skill "));
+		assert.strictEqual(hasLateSkill(), false);
 
 		skillCommands.push(lateSkill);
-		assert.strictEqual(loadedCount(component.render(100)[0]), 3);
+		assert.strictEqual(hasLateSkill(), true);
 	});
 
 	void it("reports a malformed config instead of inserting an entry", async () => {

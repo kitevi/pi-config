@@ -1,13 +1,15 @@
 /**
- * Registers "guide": every loaded skill with a short summary, inserted into the
- * chat as a TUI-only entry — once when a session starts, and again on /guide.
+ * Registers "guide": when to use each loaded skill, inserted into the chat as a
+ * TUI-only entry — once when a session starts, and again on /guide.
  *
- * Custom entries do not participate in LLM context, so the index never reaches
- * the model, and unlike the widget it replaces, it stays in the transcript for
- * scrollback and resumed sessions. The renderer collects the list on every
- * frame: session_start fires before skill discovery finishes, so a list
- * captured at append time would miss skills that load late. One line per skill;
- * pi-tui's Text wraps it to the terminal width, so there is no width math here.
+ * Custom entries do not participate in LLM context, and this one stores no data:
+ * its text exists only in the renderer, so the index never reaches the model. It
+ * stays in the transcript for scrollback and resumed sessions. The renderer
+ * collects the list on every frame: session_start fires before skill discovery
+ * finishes, so a list captured at append time would miss skills that load late.
+ * It also lays the list out for the current width on every frame: names and
+ * when text in two columns where every row fits on one line, else each name on
+ * its own line with its when text indented below.
  */
 import type {
 	ExtensionAPI,
@@ -15,32 +17,42 @@ import type {
 	SlashCommandInfo,
 	Theme,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Text } from "@earendil-works/pi-tui";
+import { type Component, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 const ENTRY_TYPE = "guide";
+const DEFAULT_TITLE = "Skills · when to use each";
 const DEFAULT_MAX_SUMMARY_LENGTH = 30;
-const FOOTER = "/guide inserts this again · edit extensions/skill-guide.ts";
+const FOOTER = ["/skill:<name> runs one", "/guide shows this again"];
 const DEFAULT_PINNED_SKILLS: string[] = [];
+
+// Layout, in terminal columns.
+const MARGIN = 1; // each side, like pi's own status lines
+const ROW_INDENT = 2; // skill names, under the title
+const COLUMN_GAP = 2; // between a name and its when text
+const STACK_INDENT = 4; // when text below its name, when the columns do not fit
 
 // Single source of truth for the guide: edit values here, then /reload.
 // hiddenSkills supports exact skill names or "prefix*" globs. pinnedSkills
 // always stays visible even when matched by hiddenSkills (default: none).
 const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
-	title: "Skill index",
+	title: DEFAULT_TITLE,
 	showOnStartup: true,
 	maxSummaryLength: DEFAULT_MAX_SUMMARY_LENGTH,
 	hiddenSkills: [],
 	pinnedSkills: [...DEFAULT_PINNED_SKILLS],
+	// Each summary says when to reach for the skill: a lowercase clause that
+	// completes "use it when", with no final period. Skills without one show the
+	// first sentence of their own description.
 	summaryOverrides: {
-		"blast-radius": "What could this diff break?",
-		buku: "Bookmark search/add/cleanup.",
-		"codebase-search": "Where is X? Who calls X?",
-		grilling: "Want your idea challenged.",
-		handoff: "Passing work to next session.",
-		planning: "Feature needs a plan first.",
-		"show-me": "Explain with visuals.",
-		tdd: "Bug fix, failing test first.",
-		"test-audit": "Which tests to cut.",
+		"blast-radius": "you don't trust a diff",
+		buku: "you save or find a bookmark",
+		"codebase-search": "you need a call graph",
+		grilling: "an idea needs pushback",
+		handoff: "a new session takes over",
+		planning: "a feature needs a plan first",
+		"show-me": "a picture would help",
+		tdd: "a bug needs a test first",
+		"test-audit": "tests may be dead weight",
 	},
 };
 
@@ -112,7 +124,7 @@ export function parseSkillGuideConfig(value: unknown): SkillGuideConfig {
 	}
 
 	return {
-		title: optionalString(value["title"], "Skill index", "title"),
+		title: optionalString(value["title"], DEFAULT_TITLE, "title"),
 		showOnStartup: optionalBoolean(value["showOnStartup"], true, "showOnStartup"),
 		maxSummaryLength: maxSummaryLength as number,
 		summaryOverrides,
@@ -182,38 +194,69 @@ export function collectSkillGuideEntries(
 		.sort((left, right) => left.command.localeCompare(right.command));
 }
 
+/** The name a row shows: the command without "/skill:", as pi lists skills and matches them in autocomplete. */
+function displayName(entry: SkillGuideEntry): string {
+	return entry.command.replace(/^\/skill:/, "");
+}
+
 /**
- * The entry's text: a heading, one line per skill with the commands in a padded
- * column, and how to insert it again. pi-tui's Text wraps each line, so nothing
- * here measures the terminal.
+ * The entry's lines for a terminal `width` columns wide, margin included: the
+ * title, the skills, and how to run one or see the list again.
+ *
+ * When every row fits on one line, the names form a column with the when text
+ * beside them. Otherwise each name takes its own line with its when text
+ * indented below, so a narrow terminal never wraps text back under the names.
+ * Every line is wrapped to the width, because pi stops when a line is wider
+ * than the terminal.
  */
 export function renderSkillGuideLines(
 	entries: SkillGuideEntry[],
 	config: SkillGuideConfig,
 	theme: SkillGuideTheme,
+	width: number,
 ): string[] {
-	const commandWidth = Math.max(0, ...entries.map((entry) => entry.command.length));
-	const lines = [theme.fg("accent", theme.bold(`◆ ${config.title} · ${entries.length} loaded`))];
-	for (const entry of entries) {
-		const command = entry.command.padEnd(commandWidth);
-		lines.push(`  ${theme.fg("accent", command)}  ${theme.fg("muted", entry.summary)}`);
-	}
+	const margin = Math.min(MARGIN, Math.max(0, Math.floor((width - 1) / 2)));
+	const inner = Math.max(1, width - margin * 2);
+	const lines: string[] = [];
+	const add = (text: string, indent = 0): void => {
+		const step = Math.max(0, Math.min(indent, inner - 1));
+		for (const line of wrapTextWithAnsi(text, inner - step)) {
+			lines.push(" ".repeat(margin + step) + line);
+		}
+	};
+
+	add(theme.bold(theme.fg("accent", config.title)));
+
+	const names = entries.map(displayName);
+	const nameWidth = Math.max(0, ...names.map((name) => visibleWidth(name)));
+	const columns = entries.every(
+		(entry) => ROW_INDENT + nameWidth + COLUMN_GAP + visibleWidth(entry.summary) <= inner,
+	);
+	entries.forEach((entry, index) => {
+		const name = names[index] ?? entry.skill;
+		if (columns) {
+			const padded = name + " ".repeat(nameWidth - visibleWidth(name) + COLUMN_GAP);
+			add(theme.fg("accent", padded) + theme.fg("muted", entry.summary), ROW_INDENT);
+		} else {
+			add(theme.fg("accent", name), ROW_INDENT);
+			add(theme.fg("muted", entry.summary), STACK_INDENT);
+		}
+	});
+	if (entries.length === 0) add(theme.fg("muted", "no skills loaded"), ROW_INDENT);
+
 	lines.push("");
-	lines.push(theme.fg("dim", FOOTER));
+	const footer = FOOTER.join(" · ");
+	for (const part of visibleWidth(footer) <= inner ? [footer] : FOOTER) add(theme.fg("dim", part));
 	return lines;
 }
 
-/** Renders the current list on every frame, so skills that load after startup still appear. */
+/** Lays out the current list on every frame, so late skills and terminal resizes both show. */
 function guideComponent(pi: ExtensionAPI, config: SkillGuideConfig, theme: SkillGuideTheme): Component {
-	const text = new Text("", 1, 0);
 	return {
 		render(width: number): readonly string[] {
-			text.setText(renderSkillGuideLines(collectSkillGuideEntries(pi.getCommands(), config), config, theme).join("\n"));
-			return text.render(width);
+			return renderSkillGuideLines(collectSkillGuideEntries(pi.getCommands(), config), config, theme, width);
 		},
-		invalidate(): void {
-			text.invalidate();
-		},
+		invalidate(): void {},
 	};
 }
 
@@ -254,7 +297,7 @@ export function registerSkillGuide(pi: ExtensionAPI, loadConfig: ConfigLoader = 
 	});
 
 	pi.registerCommand("guide", {
-		description: "Insert the skill index into the chat (not sent to the model)",
+		description: "Show when to use each skill (not sent to the model)",
 		handler: async (_args, ctx) => insertGuide(ctx),
 	});
 }

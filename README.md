@@ -57,14 +57,14 @@ initially veiled state.
 
 ## Skill index
 
-`extensions/skill-guide.ts` inserts every loaded skill command with a short summary into the chat when a session starts: a TUI-only entry, dim and indented like `/browser status`, that never reaches the model. It stays in the transcript through prompts, scrollback, and resumed sessions, and `/guide` inserts it again. Skills that finish loading after startup appear without another command, because the entry renders from pi's live command list.
+`extensions/skill-guide.ts` inserts when to use each loaded skill into the chat when a session starts: a TUI-only entry that never reaches the model, because pi keeps custom entries out of LLM context and this one stores no text, only renders it. Each row pairs a skill's name, the one pi's autocomplete matches after `/`, with a short clause that completes "use it when"; a dim footer names `/skill:<name>` and `/guide`. Where every row fits on one line, names and clauses form two columns; a narrower terminal gets each name on its own line with its clause indented below, and the layout follows terminal resizes. It stays in the transcript through prompts, scrollback, and resumed sessions, and `/guide` inserts it again. Skills that finish loading after startup appear without another command, because the entry renders from pi's live command list.
 
 Configure it in `extensions/skill-guide.ts` (`DEFAULT_SKILL_GUIDE_CONFIG`, then `/reload`):
 
-- `title` — heading text (`"Skill index"` by default).
+- `title` — heading text (`"Skills · when to use each"` by default).
 - `showOnStartup` — whether the index is inserted when a session starts.
 - `maxSummaryLength` — maximum summary length before shortening (30 characters by default).
-- `summaryOverrides` — replacements for unclear upstream descriptions, keyed by skill name.
+- `summaryOverrides` — when to use each skill, keyed by skill name: a clause that completes "use it when", lowercase and with no final period. A skill without one shows the first sentence of its own description.
 - `hiddenSkills` — skills hidden by exact name or `"prefix*"` glob (`[]` by default).
 - `pinnedSkills` — skills always shown, even under a glob (`[]` by default).
 
@@ -121,7 +121,7 @@ Paths this repository does not declare are never touched, except repo-owned syml
 - `AGENTS.md` — agent-facing rules for this repository, loaded automatically by pi sessions started in this repository
 - `prompts/` — prompt files
 - `extensions/` — pi extensions
-  - `extensions/skill-guide.ts` — chat skill index inserted with `/guide` (settings live in `DEFAULT_SKILL_GUIDE_CONFIG` at the top of the file)
+  - `extensions/skill-guide.ts` — chat index of when to use each skill, inserted with `/guide` (settings live in `DEFAULT_SKILL_GUIDE_CONFIG` at the top of the file)
   - `extensions/footer-veil.ts` — `Ctrl+P` footer veil for model info and provider usage widgets
   - `extensions/git-editor-guard.ts` — stops git from spawning an interactive editor inside agent `bash` calls
   - `extensions/codemode-output-cap.ts` — caps the model-facing codemode return at 30,000 characters (a script's larger `max_output_tokens` raises it) and spills the complete return to one temp file, with the path and the omitted range in the omission hole
