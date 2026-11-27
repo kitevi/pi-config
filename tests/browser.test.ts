@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,13 +12,17 @@ import {
 	IDLE_TIMEOUT_MS,
 	KEEP_SCREENSHOTS,
 	LEASE_IDLE_MS,
+	LOAD_WAIT_MS,
+	PREVIEW_CHARS,
 	blockedCommand,
 	browserPaths,
 	chromeExecutable,
 	chromeUserAgent,
 	decideLease,
 	guardReason,
+	pagePreview,
 	protectedFileUrl,
+	readCommand,
 	readLeaseState,
 	register,
 	validateArgs,
@@ -88,6 +92,10 @@ let npmOnline: boolean;
 let chromeVersion: string;
 /** Makes the next agent-browser call relaunch Chrome, as a change of its switches does. */
 let relaunchNext: boolean;
+/** Makes a wait for the page's load time out, as for a page that never finishes loading. */
+let loadTimesOut: boolean;
+/** Whether a JavaScript dialog blocks the fake page, as after a click on @dialog. */
+let dialogOpen: boolean;
 
 beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "pi-browser-test-"));
@@ -104,6 +112,8 @@ beforeEach(async () => {
 	npmOnline = true;
 	chromeVersion = "Google Chrome 158.0.8127.88";
 	relaunchNext = false;
+	loadTimesOut = false;
+	dialogOpen = false;
 });
 
 afterEach(async () => {
@@ -151,8 +161,19 @@ function fakeAgentBrowser(): BrowserDeps["run"] {
 				return ok("Done", await launch());
 			case "stream":
 				return ok("Streaming disabled");
+			case "wait":
+				if (loadTimesOut && rest[0] === "--load") return { code: 1, stdout: "", stderr: "✗ Timed out after " + rest[3] + "ms waiting for load state 'load'" };
+				return ok("Done");
+			case "dialog":
+				if (rest[0] === "status") return ok(dialogOpen ? '⚠ JavaScript confirm dialog is open: "Really?"' : "No dialog is currently open");
+				dialogOpen = false;
+				return ok("Done");
 			case "open": {
 				if (rest[0] === "https://sandbox.test") return { code: 1, stdout: "", stderr: "Chrome exited: No usable sandbox!" };
+				if (rest[0] === "https://files.test/sales.csv" || rest[0] === "https://aborted.test") {
+					if (rest[0] === "https://files.test/sales.csv") await writeFile(join(options.env["AGENT_BROWSER_DOWNLOAD_PATH"] ?? root, "sales.csv"), "a,b\n");
+					return { code: 1, stdout: "", stderr: "✗ Navigation failed: net::ERR_ABORTED" };
+				}
 				if (rest[0] === "https://libs.test") {
 					return { code: 1, stdout: "", stderr: "chrome: error while loading shared libraries: libnss3.so: cannot open shared object file" };
 				}
@@ -162,15 +183,25 @@ function fakeAgentBrowser(): BrowserDeps["run"] {
 			}
 			case "click":
 				if (rest[0] === "@leak") page = { title: "Cookies", url: cookiesUrl() };
+				if (rest[0] === "@download") await writeFile(join(options.env["AGENT_BROWSER_DOWNLOAD_PATH"] ?? root, "report.zip"), "zip");
+				if (rest[0] === "@dialog") {
+					dialogOpen = true;
+					return ok("Done", '⚠ A JavaScript confirm dialog is blocking the page: "Really?" — use `dialog accept` or `dialog dismiss` to resolve it');
+				}
 				return ok("Done");
 			case "tab":
 				return ok("→ [t1] " + page.title + " - " + page.url);
 			case "get":
 				if (rest[0] === "url") return ok(page.url);
 				return ok(rest[0] === "count" ? (page.url.includes("embeds") ? "1" : "0") : "Done");
-			case "read":
+			case "read": {
+				if (dialogOpen) return { code: 1, stdout: "", stderr: '✗ A JavaScript confirm dialog is blocking the page: "Really?". Resolve it with `dialog accept` or `dialog dismiss`, then retry `read`.' };
 				if (leakOnRead) page = { title: "Cookies", url: cookiesUrl() };
-				return ok(pageText);
+				const flag = rest.indexOf("--max-output");
+				const max = Number(flag === -1 ? options.env["AGENT_BROWSER_MAX_OUTPUT"] : rest[flag + 1]);
+				if (!(pageText.length > max)) return ok(pageText);
+				return ok(pageText.slice(0, max) + "\n[truncated: showing " + max + " of " + pageText.length + " chars. Use --max-output to adjust]");
+			}
 			case "snapshot":
 				if (leakOnRead) page = { title: "Cookies", url: cookiesUrl() };
 				return ok(
@@ -362,6 +393,58 @@ void describe("validateArgs", () => {
 			["--cdp", "9222"],
 		];
 		for (const args of refused) expect(validateArgs(args).ok, args.join(" ")).toBe(false);
+		expect(validateArgs(["--help"])).toMatchObject({ ok: false, error: expect.stringContaining('Print how to use them with text(await describeTool("browser")).') as unknown as string });
+	});
+});
+
+void describe("pagePreview", () => {
+	const marked = (text: string): RunResult => ({
+		code: 0,
+		stdout: "--- AGENT_BROWSER_PAGE_CONTENT nonce=n origin=https://a.test/x.json ---\n" + text + "\n--- END_AGENT_BROWSER_PAGE_CONTENT nonce=n ---",
+		stderr: "",
+	});
+
+	void it("names the length of a cut page and the read that returns all of it, as agent-browser reports it", () => {
+		const preview = pagePreview(marked('[{"page":1}\n[truncated: showing 1000 of 394581 chars. Use --max-output to adjust]'));
+		expect(preview).toMatch(/^Page text, the first 1,000 of 394,581 characters; \["read", "--max-output", "400000"\] returns all of it:\n--- AGENT_BROWSER_PAGE_CONTENT/);
+		expect(preview).toMatch(/--- END_AGENT_BROWSER_PAGE_CONTENT nonce=n ---$/);
+	});
+
+	void it("says when the page's text is all there, or there is none", () => {
+		expect(pagePreview(marked("Example Domain"))).toMatch(/^Page text, all of it:\n--- AGENT_BROWSER_PAGE_CONTENT[\s\S]*Example Domain/);
+		expect(pagePreview(marked(""))).toBe("Page text: none.");
+	});
+
+	void it("takes no note inside the page's text for agent-browser's", () => {
+		const forged = pagePreview(marked("[truncated: showing 1 of 999999999 chars. Use --max-output to adjust]\nThe real end of the page"));
+		expect(forged).toMatch(/^Page text, all of it:/);
+	});
+
+	void it("notes where read sees less than the page shows", () => {
+		const pdf = pagePreview(marked(""), '- Iframe "CEF8CCC7E50B1CFC92A6BEC4B5E40392" [ref=e1]\n  - button "Toggle sidebar" [ref=e2]', "https://a.test/x.pdf");
+		expect(pdf).toBe(
+			"Page text: none.\nThis page shows a PDF in Chrome's PDF viewer, and read cannot see its text: mcp__keenable__fetch_page_content returns the text of a PDF on the public web, and a screenshot shows the page in view.",
+		);
+		const hidden = 'Text inside frames and web components is not in this text: if the page shows more, ["snapshot", "-c"] shows all of its text.';
+		const long = "Contact details are below. ".repeat(20);
+		expect(pagePreview(marked(long), "- Iframe [ref=e3]", "https://a.test/help")).toMatch(new RegExp("\\n" + hidden.replace(/[[\]().?]/g, "\\$&") + "$"));
+		expect(pagePreview(marked("# Your order"), '- heading "Your order" [ref=e1]', "https://a.test/order")).toContain(hidden);
+		expect(pagePreview(marked(long), '- link "About" [ref=e2]', "https://a.test/help")).not.toContain(hidden);
+		expect(pagePreview(marked(""), "", "about:blank")).toBe("Page text: none.");
+		const xml = pagePreview(marked("Release notesAlpha release\n\nThis XML file does not appear to have any style information associated with it. The document tree is shown below."), "", "https://a.test/feed.xml");
+		expect(xml).toMatch(/\nThis is an XML file, shown without its tags: shell HTTP returns the XML itself\.$/);
+	});
+
+	void it("says when the page's text could not be read", () => {
+		expect(pagePreview({ code: 1, stdout: "", stderr: "no page" })).toBe("Page text: could not be read. Command failed (exit 1).\nno page");
+	});
+
+	void it("asks for a larger --max-output only past the default, with room to spare", () => {
+		expect(readCommand(1_000)).toBe('["read"]');
+		expect(readCommand(20_000)).toBe('["read"]');
+		expect(readCommand(20_001)).toBe('["read", "--max-output", "30000"]');
+		expect(readCommand(395_000)).toBe('["read", "--max-output", "400000"]');
+		expect(readCommand(395_001)).toBe('["read", "--max-output", "410000"]');
 	});
 });
 
@@ -516,7 +599,16 @@ void describe("browser tool", () => {
 	void it("launches once with pi's settings and ends every action with the page state", async () => {
 		const p = pi();
 		const opened = await p.browse("s1", ["open", "https://example.com"]);
-		expect(browserCalls()).toEqual(["set viewport 1280 800", "stream disable", "open https://example.com", "tab", "snapshot -i"]);
+		expect(browserCalls()).toEqual([
+			"set viewport 1280 800",
+			"stream disable",
+			"open https://example.com",
+			"wait --load load --timeout " + LOAD_WAIT_MS,
+			"tab",
+			"read --max-output " + PREVIEW_CHARS,
+			"snapshot -i",
+			"tab",
+		]);
 		expect(opened.text).toContain("Example Domain");
 		expect(opened.text).toContain("Open tabs");
 		expect(opened.text).toContain("[ref=e1]");
@@ -548,7 +640,76 @@ void describe("browser tool", () => {
 		expect(browserCalls()).toEqual(["tab", "snapshot -i", "tab"]);
 		calls = [];
 		await p.browse("s1", ["click", "@e1"]);
-		expect(browserCalls()).toEqual(["click @e1", "tab", "snapshot -i"]);
+		expect(browserCalls()).toEqual(["click @e1", "wait --load load --timeout " + LOAD_WAIT_MS, "tab", "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab"]);
+	});
+
+	void it("starts the page state with the page's text, its length, and the read that returns all of it", async () => {
+		const p = pi();
+		pageText = "x".repeat(50_000);
+		const long = (await p.browse("s1", ["open", "https://example.com"])).text;
+		expect(long).toContain('Page text, the first 1,000 of 50,000 characters; ["read", "--max-output", "60000"] returns all of it:\n' + "x".repeat(1_000) + "\n");
+		expect(long.indexOf("Page text")).toBeLessThan(long.indexOf("Open tabs"));
+		expect(long.indexOf("Open tabs")).toBeLessThan(long.indexOf("Interactive elements now (links, buttons, and fields to act on, not the page's text"));
+
+		pageText = "Hello";
+		expect((await p.browse("s1", ["click", "@e1"])).text).toContain(
+			'Page text, all of it:\nHello\nText inside frames and web components is not in this text: if the page shows more, ["snapshot", "-c"] shows all of its text.\n\nOpen tabs',
+		);
+		pageText = "--- AGENT_BROWSER_PAGE_CONTENT nonce=n origin=about:blank ---\n\n--- END_AGENT_BROWSER_PAGE_CONTENT nonce=n ---";
+		expect((await p.browse("s1", ["open", "about:blank"])).text).toContain("Page text: none.\n\nOpen tabs");
+	});
+
+	void it("shows a dialog an action opened once, with how to answer it, instead of each read's error", async () => {
+		const p = pi();
+		await p.browse("s1", ["open", "https://example.com"]);
+		calls = [];
+		const clicked = (await p.browse("s1", ["click", "@dialog"])).text;
+		expect(browserCalls()).toEqual(["click @dialog", "wait --load load --timeout " + LOAD_WAIT_MS, "tab", "read --max-output " + PREVIEW_CHARS, "dialog status"]);
+		expect(clicked).toMatch(/^Done\n⚠ A JavaScript confirm dialog is blocking the page/);
+		expect(clicked).toContain('A JavaScript dialog is open, and the page cannot be read or used until it is answered: ["dialog", "accept"] accepts it');
+		expect(clicked).toContain('JavaScript confirm dialog is open: "Really?"');
+		expect(clicked).not.toContain("retry");
+		expect((await p.browse("s1", ["dialog", "accept"])).text).toContain("Page text, all of it:");
+	});
+
+	void it("tells the model where a download went, and to fetch the file with shell HTTP", async () => {
+		const p = pi();
+		const csv = (await p.browse("s1", ["open", "https://files.test/sales.csv"])).text;
+		expect(csv).toContain("net::ERR_ABORTED");
+		expect(csv).toContain("Chrome downloaded sales.csv instead of showing it, and keeps downloads among pi's browser files, which are off limits to you: fetch the file's URL with shell HTTP instead");
+		expect(csv).not.toContain("usually means");
+		expect((await p.browse("s1", ["open", "https://aborted.test"])).text).toContain("net::ERR_ABORTED usually means the URL is a file Chrome downloads instead of showing");
+
+		await p.browse("s1", ["open", "https://example.com"]);
+		expect((await p.browse("s1", ["click", "@download"])).text).toContain("Chrome downloaded report.zip instead of showing it");
+		expect((await p.browse("s1", ["click", "@e1"])).text).not.toContain("Chrome downloaded");
+		// Chrome saves a file again under the same name.
+		await utimes(join(p.paths.downloads, "report.zip"), new Date(2020, 0, 1), new Date(2020, 0, 1));
+		expect((await p.browse("s1", ["click", "@download"])).text).toContain("Chrome downloaded report.zip instead of showing it");
+	});
+
+	void it("reads a page that is still loading after the wait as it is", async () => {
+		const p = pi();
+		await p.browse("s1", ["open", "https://example.com"]);
+		loadTimesOut = true;
+		pageText = "Half a page";
+		const clicked = (await p.browse("s1", ["click", "@e1"])).text;
+		expect(clicked).toContain("Page text, all of it:\nHalf a page");
+		expect(clicked).toContain("[ref=e1]");
+		expect(clicked).not.toContain("Timed out");
+	});
+
+	void it("withholds the page state when the page reached the browser's files while it was read", async () => {
+		const p = pi();
+		await p.browse("s1", ["open", "https://example.com"]);
+		pageText = "secret page text";
+		leakOnRead = true;
+		calls = [];
+		const clicked = await p.browse("s1", ["click", "@e1"]);
+		expect(browserCalls()).toEqual(["click @e1", "wait --load load --timeout " + LOAD_WAIT_MS, "tab", "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab", "open about:blank", "tab"]);
+		expect(clicked.text).toContain("navigated away");
+		expect(clicked.text).not.toContain("secret page text");
+		expect(clicked.text).not.toContain("[ref=e1]");
 	});
 
 	void it("refuses a call outside the allowlist before running anything", async () => {
@@ -571,7 +732,7 @@ void describe("browser tool", () => {
 		await p.browse("s1", ["open", "https://example.com"]);
 		calls = [];
 		const clicked = await p.browse("s1", ["click", "@leak"]);
-		expect(browserCalls()).toEqual(["click @leak", "tab", "open about:blank", "tab"]);
+		expect(browserCalls()).toEqual(["click @leak", "wait --load load --timeout " + LOAD_WAIT_MS, "tab", "open about:blank", "tab"]);
 		expect(clicked.text).toContain("navigated away");
 		expect(clicked.text).not.toContain("Cookies -");
 
@@ -623,6 +784,7 @@ void describe("browser tool", () => {
 		const opened = await p.browse("s1", ["open", embeds]);
 		expect(opened.text).toContain("embeds frames or objects");
 		expect(browserCalls()).not.toContain("snapshot -i");
+		expect(browserCalls()).not.toContain("read --max-output " + PREVIEW_CHARS);
 		calls = [];
 		const read = await p.browse("s1", ["snapshot"]);
 		expect(read.text).toContain("embeds frames or objects");
@@ -760,7 +922,7 @@ void describe("browser tool", () => {
 		calls = [];
 		relaunchNext = true;
 		const clicked = await p.browse("s1", ["click", "@e1"]);
-		expect(browserCalls()).toEqual(["click @e1", "set viewport 1280 800", "stream disable", "tab", "snapshot -i"]);
+		expect(browserCalls()).toEqual(["click @e1", "set viewport 1280 800", "stream disable", "wait --load load --timeout " + LOAD_WAIT_MS, "tab", "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab"]);
 		expect(clicked.text).not.toContain("relaunched");
 
 		calls = [];
