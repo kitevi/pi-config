@@ -88,6 +88,10 @@ Focus detection uses CSI mode 1004 reports where the terminal supports them, wit
 
 `skills/codebase-search` answers the same questions from a code graph built by [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp): exact callers and callees, call paths, architecture, and change impact. It runs only when you start it with `/skill:codebase-search <question>`; the rest of the session then searches code through the graph. Its wrapper, `skills/codebase-search/scripts/cbm`, is POSIX sh: on first use it downloads the release for the platform (Linux, macOS, or Windows Git Bash), checks for a newer one at most once a day, verifies each download's SHA-256, and keeps binaries in `~/.cache/codebase-memory-mcp/bin`. Indexes stay in cbm's cache: nothing is written into the repository or the working directory, and the wrapper refuses index calls that would write there (`--persistence`, or a repository that already holds a `.codebase-memory/` artifact). The spec is [`docs/codebase-search.md`](docs/codebase-search.md).
 
+## Browser
+
+`extensions/browser.ts` adds the `browser` tool, which codemode scripts call as `tools.browser({ args: [...] })` with one [agent-browser](https://agent-browser.dev) command, such as `["open", "https://example.com"]` or `["click", "@e3"]`. It drives one headless Chrome for Testing with a persistent profile in `~/.local/share/pi-browser/`, never your own browser, and one pi session holds it at a time: another session's calls are refused until the holder quits or has been idle for 10 minutes. Every action returns the open tabs and a fresh snapshot of interactive elements, so the model acts on current refs; a screenshot comes back as a file that `image(await tools.read({ path }))` shows. Only an allowlist of commands runs, under an allow-only action policy without JavaScript evaluation, downloads, uploads, cookies, or storage. `file:` URLs work except into the browser's own files, and a guard blocks shell commands that start another browser or reach those files. `/browser` shows its state, `/browser close` stops it, `/browser login <url>` opens a visible window to sign in, and `/browser clear` deletes the profile, screenshots, and saved passwords. The first call installs agent-browser into `~/.cache/pi-browser` with npm and downloads Chrome for Testing (about 190 MB); later calls check for a newer release at most once a day. On Ubuntu 23.10 and later, start pi with `AGENT_BROWSER_EXECUTABLE_PATH` set to a system Google Chrome (see the spec's Platforms section). The spec is [`docs/browser.md`](docs/browser.md).
+
 ## What `npm run setup` does
 
 `npm run setup` runs `bootstrap.mjs`, which:
@@ -127,6 +131,7 @@ Paths this repository does not declare are never touched, except repo-owned syml
   - `extensions/settle-compact.ts` — compacts once the agent settles with context use at or above 90% (`SETTLE_COMPACT_PERCENT`); skips aborted runs and runs with queued messages
   - `extensions/max-reasoning.ts` — raises the thinking level to any reasoning model’s highest supported level on model select/start (the runtime clamps “max” to the model’s top; `EXCLUDED_FAMILIES` opts models out)
   - `extensions/code-search.ts` — the `code_search` tool: ranked code search through probe, downloaded on first use (see [Code search](#code-search))
+  - `extensions/browser.ts` — the `browser` tool: one headless Chrome through agent-browser with a persistent profile, held by one pi session at a time, plus its guard and `/browser` (see [Browser](#browser))
 - `skills/` — pi skills
   - `skills/codebase-search/` — structural code search through codebase-memory-mcp, started with `/skill:codebase-search`; `scripts/cbm` installs, updates, and runs it
 - `reminders/` — global reminder definitions for `pi-system-reminders`; `hbm-companion.ts` points to the companion `.hbm.xml` mapping when a Hibernate-mapped Java entity is read
@@ -142,6 +147,7 @@ Paths this repository does not declare are never touched, except repo-owned syml
   - `docs/deploy.md` — how to add or change a `deploy` model: the measured context boundary, the silently ignored `developer` role, and unvalidated `reasoning_effort`
   - `docs/code-search.md` — spec for the `code_search` tool: routing and its measurements, the probe call, install and update rules, platforms, and tests
   - `docs/codebase-search.md` — spec for the `codebase-search` skill: routing, the `cbm` wrapper's install and update rules, platforms, storage, and tests
+  - `docs/browser.md` — spec for the `browser` tool: the lease, the allowed commands and policy, the guard, storage and `/browser clear`, install, and live checks
 - `tests/` — Vitest suites for extensions and reconciliation behavior, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.
