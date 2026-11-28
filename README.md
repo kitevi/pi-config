@@ -44,7 +44,7 @@ npm install
 npm run setup
 ```
 
-`npm install` provides the pinned dependencies used by the extensions and their tests. The reconciliation script itself still uses only Node.js built-ins.
+`npm install` provides the dependencies used by the extensions and their tests. The reconciliation script itself still uses only Node.js built-ins.
 
 ## Footer veil
 
@@ -57,12 +57,12 @@ initially veiled state.
 
 ## Skill index
 
-`extensions/skill-guide.ts` inserts when to use each loaded skill into the chat when a session starts: a TUI-only entry that never reaches the model, because pi keeps custom entries out of LLM context and this one stores no text, only renders it. Each row pairs a skill's name, the one pi's autocomplete matches after `/`, with a short clause that completes "use it when"; a dim footer names `/skill:<name>` and `/guide`. Where every row fits on one line, names and clauses form two columns; a narrower terminal gets each name on its own line with its clause indented below, and the layout follows terminal resizes. It stays in the transcript through prompts, scrollback, and resumed sessions, and `/guide` inserts it again. Skills that finish loading after startup appear without another command, because the entry renders from pi's live command list.
+`extensions/skill-guide.ts` inserts when to use each loaded skill into the chat when pi starts: a TUI-only entry that never reaches the model, because pi keeps custom entries out of LLM context and this one stores no text, only renders it. Each row pairs a skill's name, the one pi's autocomplete matches after `/`, with a short clause that completes "use it when"; a dim footer names `/skill:<name>` and `/guide`. Where every row fits on one line, names and clauses form two columns; a narrower terminal gets each name on its own line with its clause indented below, and the layout follows terminal resizes. It stays in the transcript through prompts, scrollback, and resumed sessions, and `/guide` inserts it again. Skills that finish loading after startup appear without another command, because the entry renders from pi's live command list.
 
 Configure it in `extensions/skill-guide.ts` (`DEFAULT_SKILL_GUIDE_CONFIG`, then `/reload`):
 
 - `title` — heading text (`"Skills · when to use each"` by default).
-- `showOnStartup` — whether the index is inserted when a session starts.
+- `showOnStartup` — whether the index is inserted when pi starts.
 - `maxSummaryLength` — maximum summary length before shortening (30 characters by default).
 - `summaryOverrides` — when to use each skill, keyed by skill name: a clause that completes "use it when", lowercase and with no final period. A skill without one shows the first sentence of its own description.
 - `hiddenSkills` — skills hidden by exact name or `"prefix*"` glob (`[]` by default).
@@ -72,7 +72,7 @@ Configure it in `extensions/skill-guide.ts` (`DEFAULT_SKILL_GUIDE_CONFIG`, then 
 
 `git:github.com/kitevi/pi-nudge` sends a native desktop notification when Pi's terminal surface is unfocused at the final `agent_settled` lifecycle event (`Pi is waiting for you`). The waiting notification is debounced by 10s: if a new agent run starts within the window (auto-retry, compaction retry, queued follow-up), the settle was transient, so nothing is sent. Unknown focus is treated conservatively as focused, so unsupported or headless sessions stay silent.
 
-Focus detection uses CSI mode 1004 reports where the terminal supports them, with X11's active window or the frontmost macOS application as best-effort fallbacks. Delivery is delegated to node-notifier — Notification Center on macOS, toasts on Windows, `notify-send` on Linux — so no terminal-emulator notification protocol is required.
+Focus detection uses CSI mode 1004 reports where the terminal supports them, with X11's active window or the frontmost macOS application as best-effort fallbacks.
 
 
 ## Codemode
@@ -94,7 +94,7 @@ pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MC
 
 `npm run setup` runs `bootstrap.mjs`, which:
 
-1. **Clears** each repo-managed path under `~/.pi/agent/` (prompts, skills, reminders, APPEND_SYSTEM.md, keybindings.json) before re-creating it — stale symlinks and files are cleaned out first.
+1. **Clears** each repo-managed path under `~/.pi/agent/` (prompts, skills, reminders, keybindings.json) before re-creating it — stale symlinks and files are cleaned out first.
 
 2. **Symlinks** directories and files into `~/.pi/agent`:
    - `prompts/`
@@ -104,20 +104,20 @@ pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MC
 
 3. **Installs** the repository-owned `APPEND_SYSTEM.md` as `~/.pi/agent/APPEND_SYSTEM.md`.
 
-4. **Symlinks** the repo's extension files into `~/.pi/agent/extensions/`, and prunes repo-owned symlinks whose source file left the repository. Regular files this repo does not declare — such as the model-order state `pi-model-sort` writes — are left in place.
+4. **Symlinks** the repo's extension files into `~/.pi/agent/extensions/`, and removes any symlink there whose name no longer matches a file in `extensions/`, wherever it points. Regular files this repo does not declare — such as the model-order state `pi-model-sort` writes — are left in place.
 
-5. **Installs** JSON config files (full replacement — the repo file becomes the target file, written atomically). If a source file is later removed from the repo, re-running setup copies the target to `<target>.bak` and then removes it:
+5. **Installs** JSON config files (full replacement, written atomically). If a source file is later removed from the repo, re-running setup copies the target to `<target>.bak` and then removes it:
    - `settings.json` → `~/.pi/agent/settings.json`
    - `coralbricks.json` → `~/.pi/agent/extensions/coralbricks.json`
    - `mcp.json` → `~/.pi/agent/mcp.json`
    - `models.json` → `~/.pi/agent/models.json`
    - `pi-vcc-config.json` → `~/.pi/agent/pi-vcc-config.json`
 
-Paths this repository does not declare are never touched, except repo-owned symlinks inside `~/.pi/agent/extensions/`, which are pruned when their source file leaves the repository. Leftovers from removed packages, renamed configuration, or earlier bootstrap versions otherwise stay on disk after setup. Delete `~/.pi`, rerun setup, and reload Pi for a large configuration change (`AGENTS.md` rule 4).
+Paths this repository does not declare are never touched, except symlinks inside `~/.pi/agent/extensions/`: setup removes any whose name no longer matches a file in `extensions/`, wherever it points. Leftovers from removed packages, renamed configuration, or earlier bootstrap versions otherwise stay on disk after setup. Delete `~/.pi`, rerun setup, and reload Pi for a large configuration change (`AGENTS.md` rule 4).
 
 ## Repo layout
 
-- `bootstrap.mjs` — setup/link/merge script
+- `bootstrap.mjs` — setup/link script
 - `AGENTS.md` — agent-facing rules for this repository, loaded automatically by pi sessions started in this repository
 - `prompts/` — prompt files
 - `extensions/` — pi extensions
@@ -159,6 +159,6 @@ Re-run `npm run setup` any time you change files in this repo or set up a new ma
 
 ## Note
 
-All JSON config files (`settings.json`, `coralbricks.json`, `mcp.json`, `models.json`, and `pi-vcc-config.json`) are **fully replaced** on every `npm run setup` — the repo file is written wholesale over the target. Any local pi settings not tracked in this repo will be overwritten.
+All JSON config files (`settings.json`, `coralbricks.json`, `mcp.json`, `models.json`, and `pi-vcc-config.json`) are **fully replaced** on every `npm run setup`. Any local pi settings not tracked in this repo will be overwritten.
 
 If a JSON source file is removed from the repo, re-running setup backs the target up to `<target>.bak` and deletes it. `*.bak` files are gitignored.

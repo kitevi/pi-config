@@ -166,8 +166,9 @@ async function syncDirectoryLinks(sourceDir, targetDir) {
     : [];
   const declared = new Set(repoEntries.map((entry) => entry.name));
 
-  // Prune only repo-owned symlinks. A regular file here is runtime state this
-  // repository does not declare, so reconciliation leaves it alone.
+  // Prune every symlink whose name the repository no longer declares, wherever
+  // it points. A regular file here is runtime state this repository does not
+  // declare, so reconciliation leaves it alone.
   for (const entry of await readdir(targetDir, { withFileTypes: true })) {
     if (declared.has(entry.name) || !entry.isSymbolicLink()) continue;
 

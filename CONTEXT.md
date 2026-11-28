@@ -43,7 +43,7 @@ pi's internal package system.
 _Avoid_: External extension, remote extension.
 
 **Reminder**:
-A session-start message injected into the LLM context by `pi-system-reminders`,
+A message injected into the LLM context by `pi-system-reminders`,
 defined in `reminders/`.
 _Avoid_: System reminder, nudge.
 
@@ -74,7 +74,7 @@ repository-owned file as-is (no network fetch). Its web and documentation provid
 - **Reconciliation** is idempotent — re-running it is safe and intended to be
 done after any change to this repo or on a fresh machine.
 - **Reminders** are static assets managed via symlink, but their *semantics*
-are behavioral (they inject messages into the LLM context on session start).
+are behavioral (they inject messages into the LLM context).
 - **MCP servers** are declared in `mcp.json`, installed into
 `~/.pi/agent/mcp.json`, and connected by Pi's built-in MCP. Codemode is the
 model-facing tool (`codemode.mode` is `only` in `settings.json`). Pi's

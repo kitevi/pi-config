@@ -69,7 +69,7 @@ probe.
 
 Pi ships an OpenRouter entry for the same checkpoint
 (`deepseek/deepseek-v4.1-flash-1017`) declaring `contextWindow: 1048576` and
-`maxTokens: 943718`. Those are OpenRouter's, not this gateway's, and both are
+its own `maxTokens`. Those are OpenRouter's, not this gateway's, and both are
 wrong here. What does transfer: `thinkingFormat: "openrouter"`, the modality
 list, and `reasoning: true`.
 

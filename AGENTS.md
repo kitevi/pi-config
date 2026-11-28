@@ -14,10 +14,10 @@ Declares the desired state of `~/.pi/agent/` for the pi coding agent; `npm run s
 
 ## Rules
 
-1. Never edit anything under `~/.pi/` to change pi configuration; edit the repo-owned source file that controls it — a missing pi setting goes into this repo's `settings.json`, never into `~/.pi/agent/settings.json`. Reconciliation replaces, clears, or symlinks every managed path, so direct edits are silently lost.
+1. Never edit anything under `~/.pi/` to change pi configuration; edit the repo-owned source file that controls it — a missing pi setting goes into this repo's `settings.json`, never into `~/.pi/agent/settings.json`. Reconciliation rewrites the copied files (`APPEND_SYSTEM.md` and the JSON overlays), so direct edits to them are silently lost. The symlinked paths point into this repo, so an edit through them changes the repo's own file, and reconciliation deletes anything put in place of a link.
 2. Never treat `~/.pi/agent/npm/` as configuration. Packages are declared in `settings.json` (`npm:` package ids); keep sources unpinned — no npm versions, git tags, or commits.
 3. `deviceId` (installation identity) and the changelog markers `lastChangelogVersion` and `extensionChangelogVersions` are runtime state, not configuration. Reconciliation preserves them; never commit them.
-4. `bootstrap.mjs` reconciles only declared paths, so leftovers from removed packages, renamed config, or older bootstrap versions survive setup by design; never add deletion logic for undeclared paths. For a large change, delete `~/.pi`, rerun setup, and reload Pi.
+4. `bootstrap.mjs` reconciles only declared paths, so leftovers from removed packages, renamed config, or older bootstrap versions survive setup by design; never add deletion logic for undeclared paths. The one existing exception is `~/.pi/agent/extensions/`: setup removes any symlink there whose name no longer matches a file in `extensions/`. For a large change, delete `~/.pi`, rerun setup, and reload Pi.
 5. The model-facing code-search guidance — the "Code search" section of `APPEND_SYSTEM.md`, the `code_search` tool and parameter descriptions in `extensions/code-search.ts`, and `skills/codebase-search/SKILL.md` — is tuned and validated empirically: Opus 5.5 tested it in isolated pi runs with DeepSeek Flash V4.1 across several repositories. Treat it as frozen. Do not reword, restructure, trim, or extend it while making an unrelated change; change it only when the user explicitly asks, and make that the change's whole scope.
 
 ## Tooling design
@@ -33,7 +33,8 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 | Repo path | Installed as |
 |-----------|--------------|
 | `settings.json` | overlay at `~/.pi/agent/settings.json` |
-| `APPEND_SYSTEM.md`, `pi-vcc-config.json`, `mcp.json`, `models.json` | overlay at `~/.pi/agent/` |
+| `APPEND_SYSTEM.md` | managed copy at `~/.pi/agent/APPEND_SYSTEM.md` |
+| `pi-vcc-config.json`, `mcp.json`, `models.json` | overlay at `~/.pi/agent/` |
 | `coralbricks.json` | overlay at `~/.pi/agent/extensions/` |
 | `extensions/*.ts`, `prompts/`, `skills/`, `reminders/`, `keybindings.json` | symlinked into `~/.pi/agent/` |
 | `bootstrap.mjs` | the reconciler that performs setup |
