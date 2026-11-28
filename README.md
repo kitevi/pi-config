@@ -113,7 +113,7 @@ Focus detection uses CSI mode 1004 reports where the terminal supports them, wit
    - `models.json` → `~/.pi/agent/models.json`
    - `pi-vcc-config.json` → `~/.pi/agent/pi-vcc-config.json`
 
-Paths this repository does not declare are never touched, except repo-owned symlinks inside `~/.pi/agent/extensions/`, which are pruned when their source file leaves the repository. Leftovers from removed packages, renamed configuration, or earlier bootstrap versions otherwise stay on disk after setup. Delete `~/.pi`, rerun setup, and reload Pi for a large configuration change (`AGENTS.md` rule 5).
+Paths this repository does not declare are never touched, except repo-owned symlinks inside `~/.pi/agent/extensions/`, which are pruned when their source file leaves the repository. Leftovers from removed packages, renamed configuration, or earlier bootstrap versions otherwise stay on disk after setup. Delete `~/.pi`, rerun setup, and reload Pi for a large configuration change (`AGENTS.md` rule 4).
 
 ## Repo layout
 
