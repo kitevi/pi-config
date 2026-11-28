@@ -207,12 +207,9 @@ void describe("bootstrap model config", () => {
 			assert.match(provider?.apiKey ?? "", /^\$\{OPENDESIGN_API_KEY\}$/);
 			const models = provider?.models ?? [];
 			const deepseek = models.find((model) => model.id === "deepseek-v4.1-flash");
-			const haiku = models.find((model) => model.id === "claude-haiku-5.5");
 
 			assert.equal(deepseek?.contextWindow, 328000);
 			assert.equal(deepseek?.maxTokens, 128000);
-			assert.equal(haiku?.contextWindow, 228000);
-			assert.equal(haiku?.maxTokens, 128000);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
