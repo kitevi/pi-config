@@ -1,885 +1,256 @@
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	type BrowserDeps,
-	type Lease,
-	type RunOptions,
-	type RunResult,
-	IDLE_TIMEOUT_MS,
-	KEEP_SCREENSHOTS,
-	LEASE_IDLE_MS,
-	LOAD_WAIT_MS,
-	PREVIEW_CHARS,
-	browserPaths,
-	chromeExecutable,
-	chromeUserAgent,
-	decideLease,
-	pagePreview,
-	readCommand,
-	readLease,
-	register,
-	validateArgs,
-} from "../extensions/browser.ts";
+import { type BrowserDeps, assetName, binaryPath, register } from "../extensions/browser.ts";
 
-interface Call {
-	command: string;
-	args: string[];
-	env: Readonly<Record<string, string>>;
-}
-
-interface Content {
-	type: string;
-	text?: string;
-	data?: string;
-}
-
-interface Sessions {
-	getSessionId(): string;
-}
-
-interface ToolDef {
-	execute(
-		toolCallId: string,
-		params: { args: string[] },
-		signal: AbortSignal | undefined,
-		onUpdate: undefined,
-		ctx: { sessionManager: Sessions; cwd: string },
-	): Promise<{ content: Content[] }>;
-}
-
-interface Ui {
-	notify(text: string, level: string): void;
-	confirm(title: string, message: string): Promise<boolean>;
-}
-
-interface CommandDef {
-	handler(args: string, ctx: { sessionManager: Sessions; hasUI: boolean; ui: Ui; cwd: string }): Promise<void>;
-	getArgumentCompletions(prefix: string): Array<{ value: string; label: string; description?: string }> | null;
-}
-
-type Handler = (event: unknown, ctx: { sessionManager: Sessions; cwd: string }) => unknown;
+const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+const LATEST_API = "https://api.github.com/repos/lightpanda-io/browser/releases/latest";
+const DOWNLOADS = "https://github.com/lightpanda-io/browser/releases/download";
+const ASSET = "lightpanda-x86_64-linux";
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 let root: string;
 let home: string;
+let store: string;
+let builds: Map<string, Buffer>;
+let digests: Map<string, string>;
+let latest: string;
+let offline: boolean;
+let requests: string[];
 let now: number;
-let alive: Set<number>;
-let calls: Call[];
-/** Where the fake browser's page is. */
-let page: { title: string; url: string };
-/** The page text the fake returns for read, which a page controls. */
-let pageText: string;
-let npmLatest: string;
-let npmOnline: boolean;
-/** What the fake Chrome prints for --version; empty makes it fail. */
-let chromeVersion: string;
-/** Makes the next agent-browser call relaunch Chrome, as a change of its switches does. */
-let relaunchNext: boolean;
-/** Makes a wait for the page's load time out, as for a page that never finishes loading. */
-let loadTimesOut: boolean;
-/** Whether a JavaScript dialog blocks the fake page, as after a click on @dialog. */
-let dialogOpen: boolean;
 
-beforeEach(async () => {
-	root = await mkdtemp(join(tmpdir(), "pi-browser-test-"));
-	home = join(root, "home");
-	await mkdir(home, { recursive: true });
-	now = 1_000_000_000;
-	alive = new Set([100, 200]);
-	calls = [];
-	page = { title: "Blank", url: "about:blank" };
-	pageText = "Done";
-	npmLatest = "0.45.0";
-	npmOnline = true;
-	chromeVersion = "Google Chrome 158.0.8127.88";
-	relaunchNext = false;
-	loadTimesOut = false;
-	dialogOpen = false;
-});
+const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+const assetUrl = (tag: string): string => `${DOWNLOADS}/${tag}/${ASSET}`;
+const build = (tag: string): string => `#!/bin/sh\necho ${tag}\n`;
 
-afterEach(async () => {
-	await rm(root, { recursive: true, force: true });
-});
-
-const exists = (path: string): Promise<boolean> =>
-	stat(path).then(
-		() => true,
-		() => false,
-	);
-
-const ok = (stdout: string, stderr = ""): RunResult => ({ code: 0, stdout, stderr });
-
-/** Creates an empty file and its directories. */
-const place = async (path: string): Promise<void> => {
-	await mkdir(dirname(path), { recursive: true });
-	await writeFile(path, "");
+/** GitHub's latest-release answer, with the build for another platform first, and the builds themselves. */
+const fakeFetch: BrowserDeps["fetch"] = async (url) => {
+	requests.push(url);
+	if (offline) throw new TypeError("fetch failed");
+	if (url === LATEST_API) {
+		const bytes = builds.get(latest);
+		const assets = bytes
+			? [
+					{ name: "lightpanda-aarch64-macos", browser_download_url: `${DOWNLOADS}/${latest}/lightpanda-aarch64-macos`, digest: `sha256:${"0".repeat(64)}` },
+					{ name: ASSET, browser_download_url: assetUrl(latest), digest: digests.get(latest) ?? `sha256:${sha256(bytes)}` },
+				]
+			: [];
+		return new Response(JSON.stringify({ tag_name: latest, prerelease: false, assets }));
+	}
+	for (const [tag, bytes] of builds) {
+		if (url === assetUrl(tag)) return new Response(new Uint8Array(bytes));
+	}
+	return new Response("Not Found", { status: 404 });
 };
 
-const LINUX_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
-
-/** agent-browser as far as the extension sees it: a daemon socket, one page, and canned output. */
-function fakeAgentBrowser(): BrowserDeps["run"] {
-	const sock = join(home, ".agent-browser", "pi.sock");
-	let shots = 0;
-	const launch = async (): Promise<string> => {
-		if (await exists(sock)) return "";
-		await mkdir(dirname(sock), { recursive: true });
-		await writeFile(sock, "");
-		return "[agent-browser] launched browser";
-	};
-	const respond = async (args: readonly string[], options: RunOptions): Promise<RunResult> => {
-		const [cmd, ...rest] = args;
-		switch (cmd) {
-			case "install":
-				return ok("Chrome installed");
-			case "close":
-				await rm(sock, { force: true });
-				return ok("Browser closed");
-			case "set":
-				return ok("Done", await launch());
-			case "wait":
-				if (loadTimesOut && rest[0] === "--load") return { code: 1, stdout: "", stderr: "✗ Timed out after " + rest[3] + "ms waiting for load state 'load'" };
-				return ok("Done");
-			case "dialog":
-				if (rest[0] === "status") return ok(dialogOpen ? '⚠ JavaScript confirm dialog is open: "Really?"' : "No dialog is currently open");
-				dialogOpen = false;
-				return ok("Done");
-			case "open": {
-				if (rest[0] === "https://sandbox.test") return { code: 1, stdout: "", stderr: "Chrome exited: No usable sandbox!" };
-				if (rest[0] === "https://files.test/sales.csv" || rest[0] === "https://aborted.test") {
-					if (rest[0] === "https://files.test/sales.csv") await writeFile(join(options.env["AGENT_BROWSER_DOWNLOAD_PATH"] ?? root, "sales.csv"), "a,b\n");
-					return { code: 1, stdout: "", stderr: "✗ Navigation failed: net::ERR_ABORTED" };
-				}
-				if (rest[0] === "https://libs.test") {
-					return { code: 1, stdout: "", stderr: "chrome: error while loading shared libraries: libnss3.so: cannot open shared object file" };
-				}
-				const note = await launch();
-				page = { title: rest[0] === "about:blank" ? "Blank" : "Example Domain", url: rest[0] ?? "" };
-				return ok(page.title + "\n  " + page.url, note);
-			}
-			case "click":
-				if (rest[0] === "@download") await writeFile(join(options.env["AGENT_BROWSER_DOWNLOAD_PATH"] ?? root, "report.zip"), "zip");
-				if (rest[0] === "@dialog") {
-					dialogOpen = true;
-					return ok("Done", '⚠ A JavaScript confirm dialog is blocking the page: "Really?" — use `dialog accept` or `dialog dismiss` to resolve it');
-				}
-				return ok("Done");
-			case "tab":
-				return ok("→ [t1] " + page.title + " - " + page.url);
-			case "get":
-				if (rest[0] === "url") return ok(page.url);
-				return ok("Done");
-			case "read": {
-				if (dialogOpen) return { code: 1, stdout: "", stderr: '✗ A JavaScript confirm dialog is blocking the page: "Really?". Resolve it with `dialog accept` or `dialog dismiss`, then retry `read`.' };
-				const flag = rest.indexOf("--max-output");
-				const max = Number(flag === -1 ? options.env["AGENT_BROWSER_MAX_OUTPUT"] : rest[flag + 1]);
-				if (!(pageText.length > max)) return ok(pageText);
-				return ok(pageText.slice(0, max) + "\n[truncated: showing " + max + " of " + pageText.length + " chars. Use --max-output to adjust]");
-			}
-			case "snapshot":
-				return ok(
-					"--- AGENT_BROWSER_PAGE_CONTENT nonce=n origin=" + page.url + ' ---\n- link "Learn more" [ref=e1]\n--- END_AGENT_BROWSER_PAGE_CONTENT nonce=n ---',
-				);
-			case "screenshot": {
-				shots += 1;
-				const file = join(options.env["AGENT_BROWSER_SCREENSHOT_DIR"] ?? root, "screenshot-" + String(shots).padStart(3, "0") + ".png");
-				await writeFile(file, "png");
-				return ok("Screenshot saved to " + file);
-			}
-			default:
-				return ok("Done");
-		}
-	};
-	return async (command: string, args: readonly string[], options: RunOptions): Promise<RunResult> => {
-		calls.push({ command, args: [...args], env: options.env });
-		if (command === "npm") return npm(args);
-		if (args[0] === "--version") return chromeVersion === "" ? { code: 1, stdout: "", stderr: command + ": not found" } : ok(chromeVersion + "\n");
-		const result = await respond(args, options);
-		if (!relaunchNext) return result;
-		relaunchNext = false;
-		const notice = "⚠ args: default → " + (options.env["AGENT_BROWSER_ARGS"] ?? "") + " (--args), relaunched browser";
-		return { ...result, stderr: result.stderr === "" ? notice : result.stderr + "\n" + notice };
-	};
+/** Publishes a release as the latest one; `digest` replaces the digest GitHub lists for its build. */
+function publish(tag: string, digest?: string): void {
+	builds.set(tag, Buffer.from(build(tag)));
+	if (digest !== undefined) digests.set(tag, digest);
+	latest = tag;
 }
 
-async function npm(args: readonly string[]): Promise<RunResult> {
-	if (!npmOnline) return { code: 1, stdout: "", stderr: "network unreachable" };
-	if (args[0] === "view") return ok(npmLatest + "\n");
-	if (args[0] === "install") {
-		const prefix = args[args.indexOf("--prefix") + 1] ?? "";
-		const version = (args.at(-1) ?? "").split("@")[1] ?? "";
-		await mkdir(join(prefix, "node_modules", ".bin"), { recursive: true });
-		await mkdir(join(prefix, "node_modules", "agent-browser"), { recursive: true });
-		await writeFile(join(prefix, "node_modules", ".bin", "agent-browser"), "");
-		await writeFile(join(prefix, "node_modules", "agent-browser", "package.json"), JSON.stringify({ version }));
-		return ok("added 2 packages");
-	}
-	return { code: 1, stdout: "", stderr: "unexpected npm call" };
-}
-
-/** One pi process with the extension loaded. */
-function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolean; display?: boolean } = {}) {
-	const tools = new Map<string, ToolDef>();
-	const commands = new Map<string, CommandDef>();
-	const handlers = new Map<string, Handler[]>();
-	const env: Record<string, string> = {
-		HOME: home,
-		PATH: "/usr/bin",
-		DEPLOY_API_KEY: "secret",
-		AGENT_BROWSER_CDP: "9222",
-		npm_config_registry: "https://registry.npmjs.org/",
+/** A pi process: loads the extension, then starts a session and waits for the extension's background work. */
+async function session(options: { platform?: string; arch?: string } = {}): Promise<Array<[string, string]>> {
+	const notices: Array<[string, string]> = [];
+	let onStart: ((event: unknown, ctx: unknown) => void) | undefined;
+	const pi = {
+		on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
+			if (event === "session_start") onStart = handler;
+		},
 	};
-	if (options.chromeOverride !== false) env["AGENT_BROWSER_EXECUTABLE_PATH"] = "/usr/bin/google-chrome";
-	if (options.display !== false) env["DISPLAY"] = ":0";
-	if (options.override !== false) env["PI_BROWSER_AGENT_BROWSER"] = "/fake/agent-browser";
-	const deps: BrowserDeps = {
-		run: fakeAgentBrowser(),
-		env,
+	const extension = register(pi as never, {
+		fetch: fakeFetch,
+		platform: options.platform ?? "linux",
+		arch: options.arch ?? "x64",
 		home,
 		now: () => now,
-		pid: options.pid ?? 100,
-		isAlive: (pid) => alive.has(pid),
-		platform: "linux",
-	};
-	const api = {
-		registerTool: (definition: ToolDef & { name: string }) => tools.set(definition.name, definition),
-		registerCommand: (name: string, definition: CommandDef) => commands.set(name, definition),
-		on: (event: string, handler: Handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
-	};
-	register(api as never, deps);
-	const notes: string[] = [];
-	let confirmAnswer = true;
-	const ctx = (session: string) => ({
-		sessionManager: { getSessionId: () => session },
-		cwd: root,
-		hasUI: true,
-		ui: {
-			notify: (text: string) => void notes.push(text),
-			confirm: async () => confirmAnswer,
-		},
 	});
-	const paths = browserPaths(env, home);
-	return {
-		paths,
-		notes,
-		lease: (): Promise<Lease | undefined> => readLease(paths.data),
-		answer: (value: boolean) => {
-			confirmAnswer = value;
-		},
-		browse: async (session: string, args: string[]): Promise<{ text: string; content: Content[] }> => {
-			const tool = tools.get("browser");
-			if (!tool) throw new Error("browser tool not registered");
-			const result = await tool.execute("call", { args }, undefined, undefined, ctx(session));
-			return { text: result.content.map((part) => part.text ?? "").join("\n"), content: result.content };
-		},
-		command: async (session: string, args: string): Promise<void> => {
-			const command = commands.get("browser");
-			if (!command) throw new Error("/browser not registered");
-			await command.handler(args, ctx(session));
-		},
-		complete: (prefix: string) => commands.get("browser")?.getArgumentCompletions(prefix) ?? null,
-		fire: async (event: string, payload: unknown, session: string): Promise<unknown[]> => {
-			return Promise.all((handlers.get(event) ?? []).map((handler) => handler(payload, ctx(session))));
-		},
-	};
+	onStart?.({ type: "session_start" }, { ui: { notify: (message: string, type: string) => notices.push([type, message]) } });
+	await extension.settled();
+	return notices;
 }
 
-/** agent-browser commands, without npm and the lookup of Chrome's version. */
-const browserCalls = (): string[] =>
-	calls.filter((call) => call.command !== "npm" && call.args[0] !== "--version").map((call) => call.args.join(" "));
+const storeEntries = (): Promise<string[]> =>
+	readdir(store).then(
+		(names) => names.sort(),
+		(): string[] => [],
+	);
 
-void describe("validateArgs", () => {
-	void it("accepts agent-browser commands and says which ones act on the page", () => {
-		const accepted: Array<[string[], boolean]> = [
-			[["open", "https://example.com"], true],
-			[["open", "file:///tmp/site/index.html"], true],
-			[["snapshot", "-i", "-c", "-d", "3", "-s", "#main"], false],
-			[["click", "@e3"], true],
-			[["fill", "@e2", "--", "--session"], true],
-			[["find", "role", "button", "click", "--name", "Save"], true],
-			[["get", "text", "@e1"], false],
-			[["read", "--max-output", "100000"], false],
-			[["screenshot", "--annotate"], false],
-			[["screenshot", "@e4", "docs/shot.png"], false],
-			[["eval", "document.title"], true],
-			[["network", "requests"], false],
-			[["cookies"], false],
-			[["storage", "local"], false],
-			[["storage", "local", "set", "k", "v"], false],
-			[["tab"], false],
-			[["tab", "new", "https://example.com"], true],
-			[["auth", "list"], false],
-			[["auth", "login", "myapp"], true],
-			[["wait", "--text", "Saved", "--timeout", "10000"], true],
-			[["scroll", "up", "-200"], true],
-			[["close"], false],
-		];
-		for (const [args, acts] of accepted) {
-			expect(validateArgs(args), args.join(" ")).toMatchObject({ ok: true, acts, screenshot: args[0] === "screenshot" });
-		}
+void describe("browser", () => {
+	beforeEach(async () => {
+		root = await mkdtemp(join(tmpdir(), "browser-"));
+		home = join(root, "home");
+		store = join(home, ".cache", "pi-lightpanda");
+		builds = new Map();
+		digests = new Map();
+		latest = "1.0.6";
+		offline = false;
+		requests = [];
+		now = Date.UTC(2026, 10, 28);
 	});
 
-	void it("refuses flags that would detach from pi's browser instance", () => {
-		const refused = [
-			[],
-			["help"],
-			["--help"],
-			["open", "--help"],
-			["connect", "9222"],
-			["open", "https://example.com", "--session", "other"],
-			["open", "https://example.com", "--session=other"],
-			["snapshot", "--cdp", "9222"],
-			["open", "https://example.com", "--profile", "Default"],
-			["open", "https://example.com", "--config", "other.json"],
-			["open", "https://example.com", "--auto-connect"],
-			["open", "https://example.com", "--headed"],
-			["--cdp", "9222"],
-		];
-		for (const args of refused) expect(validateArgs(args).ok, args.join(" ")).toBe(false);
-		expect(validateArgs(["--help"])).toMatchObject({ ok: false, error: expect.stringContaining('text(await describeTool("browser"))') as unknown as string });
-	});
-});
-
-void describe("pagePreview", () => {
-	const marked = (text: string): RunResult => ({
-		code: 0,
-		stdout: "--- AGENT_BROWSER_PAGE_CONTENT nonce=n origin=https://a.test/x.json ---\n" + text + "\n--- END_AGENT_BROWSER_PAGE_CONTENT nonce=n ---",
-		stderr: "",
+	afterEach(async () => {
+		await rm(root, { recursive: true, force: true });
 	});
 
-	void it("names the length of a cut page and the read that returns all of it, as agent-browser reports it", () => {
-		const preview = pagePreview(marked('[{"page":1}\n[truncated: showing 1000 of 394581 chars. Use --max-output to adjust]'));
-		expect(preview).toMatch(/^Page text, the first 1,000 of 394,581 characters; \["read", "--max-output", "400000"\] returns all of it:\n--- AGENT_BROWSER_PAGE_CONTENT/);
-		expect(preview).toMatch(/--- END_AGENT_BROWSER_PAGE_CONTENT nonce=n ---$/);
+	void it("maps each platform to Lightpanda's build", () => {
+		expect(assetName("darwin", "arm64")).toBe("lightpanda-aarch64-macos");
+		expect(assetName("darwin", "x64")).toBe("lightpanda-x86_64-macos");
+		expect(assetName("linux", "arm64")).toBe("lightpanda-aarch64-linux");
+		expect(assetName("linux", "x64")).toBe("lightpanda-x86_64-linux");
+		expect(assetName("win32", "x64")).toBeUndefined();
+		expect(assetName("linux", "ia32")).toBeUndefined();
 	});
 
-	void it("says when the page's text is all there, or there is none", () => {
-		expect(pagePreview(marked("Example Domain"))).toMatch(/^Page text, all of it:\n--- AGENT_BROWSER_PAGE_CONTENT[\s\S]*Example Domain/);
-		expect(pagePreview(marked(""))).toBe("Page text: none.");
+	void it("is the binary mcp.json runs as the browser server", async () => {
+		const config = JSON.parse(await readFile(join(repoRoot, "mcp.json"), "utf8")) as { mcpServers: Record<string, unknown> };
+		expect(config.mcpServers["browser"]).toEqual({
+			description:
+				"pi's headless browser (Lightpanda): opens pages that need JavaScript, acts on them, and returns their text, links, and wireframe screenshots.",
+			command: binaryPath("~"),
+			args: ["mcp"],
+			env: { LIGHTPANDA_DISABLE_TELEMETRY: "true", LIGHTPANDA_DISABLE_CORE_DUMP: "1" },
+			exposure: "codemode",
+			toolExposure: { search: "hidden", classify: "hidden", acceptCookies: "hidden", login: "hidden" },
+		});
+		expect(binaryPath("~")).toBe("~/.cache/pi-lightpanda/lightpanda");
 	});
 
-	void it("takes no note inside the page's text for agent-browser's", () => {
-		const forged = pagePreview(marked("[truncated: showing 1 of 999999999 chars. Use --max-output to adjust]\nThe real end of the page"));
-		expect(forged).toMatch(/^Page text, all of it:/);
-	});
+	void it("installs the latest release when the first session starts", async () => {
+		publish("1.0.6");
+		const notices = await session();
 
-	void it("notes where read sees less than the page shows", () => {
-		const pdf = pagePreview(marked(""), '- Iframe "CEF8CCC7E50B1CFC92A6BEC4B5E40392" [ref=e1]\n  - button "Toggle sidebar" [ref=e2]', "https://a.test/x.pdf");
-		expect(pdf).toBe(
-			"Page text: none.\nThis page shows a PDF in Chrome's PDF viewer, and read cannot see its text: mcp__keenable__fetch_page_content returns the text of a PDF on the public web, and a screenshot shows the page in view.",
-		);
-		const hidden = 'Text inside frames and web components is not in this text: if the page shows more, ["snapshot", "-c"] shows all of its text.';
-		const long = "Contact details are below. ".repeat(20);
-		expect(pagePreview(marked(long), "- Iframe [ref=e3]", "https://a.test/help")).toMatch(new RegExp("\\n" + hidden.replace(/[[\]().?]/g, "\\$&") + "$"));
-		expect(pagePreview(marked("# Your order"), '- heading "Your order" [ref=e1]', "https://a.test/order")).toContain(hidden);
-		expect(pagePreview(marked(long), '- link "About" [ref=e2]', "https://a.test/help")).not.toContain(hidden);
-		expect(pagePreview(marked(""), "", "about:blank")).toBe("Page text: none.");
-		const xml = pagePreview(marked("Release notesAlpha release\n\nThis XML file does not appear to have any style information associated with it. The document tree is shown below."), "", "https://a.test/feed.xml");
-		expect(xml).toMatch(/\nThis is an XML file, shown without its tags: shell HTTP returns the XML itself\.$/);
-	});
-
-	void it("says when the page's text could not be read", () => {
-		expect(pagePreview({ code: 1, stdout: "", stderr: "no page" })).toBe("Page text: could not be read. Command failed (exit 1).\nno page");
-	});
-
-	void it("asks for a larger --max-output only past the default, with room to spare", () => {
-		expect(readCommand(1_000)).toBe('["read"]');
-		expect(readCommand(20_000)).toBe('["read"]');
-		expect(readCommand(20_001)).toBe('["read", "--max-output", "30000"]');
-		expect(readCommand(395_000)).toBe('["read", "--max-output", "400000"]');
-		expect(readCommand(395_001)).toBe('["read", "--max-output", "410000"]');
-	});
-});
-
-void describe("availability", () => {
-	void it("runs on the first call, with nothing for the user to turn on", async () => {
-		const p = pi();
-		expect((await p.browse("s1", ["open", "https://example.com"])).text).toContain("Example Domain");
-		expect((await p.browse("s2", ["snapshot"])).text).toContain('link "Learn more"');
-		await p.command("s1", "enable");
-		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
-		await p.command("s1", "disable");
-		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
-	});
-});
-
-void describe("decideLease", () => {
-	const lease = (overrides: Partial<Lease> = {}): Lease => ({ session: "s1", pid: 100, lastUsed: 1_000, ...overrides });
-	const me = { session: "s2", pid: 200 };
-	const isAlive = (pid: number) => pid === 100 || pid === 200;
-
-	void it("grants a free browser, and keeps it with the process that holds it", () => {
-		expect(decideLease(undefined, me, 2_000, isAlive)).toEqual({ kind: "granted", takeover: false });
-		expect(decideLease(lease({ session: "s2", pid: 200 }), me, 2_000, isAlive)).toEqual({ kind: "granted", takeover: false });
-		expect(decideLease(lease({ pid: 200 }), me, 2_000, isAlive)).toEqual({ kind: "granted", takeover: false });
-	});
-
-	void it("refuses another session, or the same session in another live process, while the holder is recently active", () => {
-		expect(decideLease(lease(), me, 1_000 + LEASE_IDLE_MS - 1, isAlive).kind).toBe("refused");
-		expect(decideLease(lease({ session: "s2" }), me, 2_000, isAlive).kind).toBe("refused");
-	});
-
-	void it("keeps the browser with the same session after its old process is gone", () => {
-		expect(decideLease(lease({ session: "s2", pid: 300 }), me, 2_000, isAlive)).toEqual({ kind: "granted", takeover: false });
-	});
-
-	void it("takes the browser over from an idle or dead holder", () => {
-		expect(decideLease(lease(), me, 1_000 + LEASE_IDLE_MS, isAlive)).toEqual({ kind: "granted", takeover: true });
-		expect(decideLease(lease({ pid: 300 }), me, 2_000, isAlive)).toEqual({ kind: "granted", takeover: true });
-	});
-
-	void it("holds every call while the user has the browser in a window, unless that pi is gone", () => {
-		expect(decideLease(lease({ session: "s2", pid: 200, interacting: true }), me, 2_000, isAlive).kind).toBe("refused");
-		expect(decideLease(lease({ pid: 300, interacting: true }), me, 2_000, isAlive)).toEqual({ kind: "granted", takeover: true });
-	});
-});
-
-void describe("browser tool", () => {
-	void it("launches once with pi's settings and ends every action with the page state", async () => {
-		const p = pi();
-		const opened = await p.browse("s1", ["open", "https://example.com"]);
-		expect(browserCalls()).toEqual([
-			"set viewport 1280 800",
-			"open https://example.com",
-			"wait --load load --timeout " + LOAD_WAIT_MS,
-			"read --max-output " + PREVIEW_CHARS,
-			"snapshot -i",
-			"tab",
+		expect(requests).toEqual([LATEST_API, assetUrl("1.0.6")]);
+		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.6"));
+		expect((await stat(binaryPath(home))).mode & 0o777).toBe(0o755);
+		expect(await readFile(join(store, "version"), "utf8")).toBe("1.0.6\n");
+		expect(await readFile(join(store, "checked-at"), "utf8")).toBe(`${now / 1000}\n`);
+		expect(notices).toEqual([
+			["info", "Installing Lightpanda 1.0.6 for pi's browser..."],
+			["info", "Lightpanda 1.0.6 is installed. pi's browser starts with the next session, or now with /mcp reconnect browser."],
 		]);
-		expect(opened.text).toContain("Example Domain");
-		expect(opened.text).toContain("Open tabs");
-		expect(opened.text).toContain("[ref=e1]");
-		expect(opened.text).not.toContain("launched browser");
-
-		const env = calls.find((call) => call.args[0] !== "--version")?.env ?? {};
-		expect(env["AGENT_BROWSER_SESSION"]).toBe("pi");
-		expect(env["AGENT_BROWSER_SOCKET_DIR"]).toBe(join(home, ".agent-browser"));
-		expect(env["AGENT_BROWSER_PROFILE"]).toBe(p.paths.profile);
-		expect(env["AGENT_BROWSER_CONFIG"]).toBe(p.paths.config);
-		expect(env["AGENT_BROWSER_CONTENT_BOUNDARIES"]).toBe("1");
-		expect(env["AGENT_BROWSER_HEADED"]).toBe("0");
-		expect(env["AGENT_BROWSER_IDLE_TIMEOUT_MS"]).toBe(String(IDLE_TIMEOUT_MS));
-		expect(env["AGENT_BROWSER_EXECUTABLE_PATH"]).toBe("/usr/bin/google-chrome");
-		expect(env["AGENT_BROWSER_CDP"]).toBeUndefined();
-		expect(env["PATH"]).toBe("/usr/bin");
-
-		expect(await readFile(p.paths.config, "utf8")).toBe("{}\n");
-		expect((await p.lease())?.session).toBe("s1");
-
-		calls = [];
-		await p.browse("s1", ["snapshot", "-i"]);
-		expect(browserCalls()).toEqual(["snapshot -i"]);
-		calls = [];
-		await p.browse("s1", ["click", "@e1"]);
-		expect(browserCalls()).toEqual(["click @e1", "wait --load load --timeout " + LOAD_WAIT_MS, "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab"]);
+		expect(await storeEntries()).toEqual(["checked-at", "lightpanda", "version"]);
 	});
 
-	void it("starts the page state with the page's text, its length, and the read that returns all of it", async () => {
-		const p = pi();
-		pageText = "x".repeat(50_000);
-		const long = (await p.browse("s1", ["open", "https://example.com"])).text;
-		expect(long).toContain('Page text, the first 1,000 of 50,000 characters; ["read", "--max-output", "60000"] returns all of it:\n' + "x".repeat(1_000) + "\n");
-		expect(long.indexOf("Page text")).toBeLessThan(long.indexOf("Open tabs"));
-		expect(long.indexOf("Open tabs")).toBeLessThan(long.indexOf("Interactive elements now (links, buttons, and fields to act on, not the page's text"));
+	void it("looks for a newer release at most once a day and installs it for the next session", async () => {
+		publish("1.0.5");
+		await session();
+		requests = [];
 
-		pageText = "Hello";
-		expect((await p.browse("s1", ["click", "@e1"])).text).toContain(
-			'Page text, all of it:\nHello\nText inside frames and web components is not in this text: if the page shows more, ["snapshot", "-c"] shows all of its text.\n\nOpen tabs',
-		);
-		pageText = "--- AGENT_BROWSER_PAGE_CONTENT nonce=n origin=about:blank ---\n\n--- END_AGENT_BROWSER_PAGE_CONTENT nonce=n ---";
-		expect((await p.browse("s1", ["open", "about:blank"])).text).toContain("Page text: none.\n\nOpen tabs");
+		now += DAY_MS - 1000;
+		expect(await session()).toEqual([]);
+		expect(requests).toEqual([]);
+
+		now += 1000;
+		publish("1.0.6");
+		expect(await session()).toEqual([["info", "Lightpanda 1.0.6 is installed; pi's browser uses it from the next session."]]);
+		expect(requests).toEqual([LATEST_API, assetUrl("1.0.6")]);
+		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.6"));
+		expect(await readFile(join(store, "version"), "utf8")).toBe("1.0.6\n");
+
+		now += DAY_MS;
+		requests = [];
+		expect(await session()).toEqual([]);
+		expect(requests).toEqual([LATEST_API]);
+		expect(await readFile(join(store, "checked-at"), "utf8")).toBe(`${now / 1000}\n`);
 	});
 
-	void it("shows a dialog an action opened once, with how to answer it, instead of each read's error", async () => {
-		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		calls = [];
-		const clicked = (await p.browse("s1", ["click", "@dialog"])).text;
-		expect(browserCalls()).toEqual(["click @dialog", "wait --load load --timeout " + LOAD_WAIT_MS, "read --max-output " + PREVIEW_CHARS, "tab", "dialog status"]);
-		expect(clicked).toMatch(/^Done\n⚠ A JavaScript confirm dialog is blocking the page/);
-		expect(clicked).toContain('A JavaScript dialog is open, and the page cannot be read or used until it is answered: ["dialog", "accept"] accepts it');
-		expect(clicked).toContain('JavaScript confirm dialog is open: "Really?"');
-		expect(clicked).not.toContain("retry");
-		expect((await p.browse("s1", ["dialog", "accept"])).text).toContain("Page text, all of it:");
-	});
-
-	void it("tells the model where a download was saved", async () => {
-		const p = pi();
-		const csv = (await p.browse("s1", ["open", "https://files.test/sales.csv"])).text;
-		expect(csv).toContain("net::ERR_ABORTED");
-		expect(csv).toContain("Chrome downloaded " + join(p.paths.downloads, "sales.csv") + ".");
-		expect(csv).not.toContain("usually means");
-		expect((await p.browse("s1", ["open", "https://aborted.test"])).text).toContain("net::ERR_ABORTED usually means the URL is a file Chrome downloads instead of showing");
-
-		await p.browse("s1", ["open", "https://example.com"]);
-		expect((await p.browse("s1", ["click", "@download"])).text).toContain("Chrome downloaded " + join(p.paths.downloads, "report.zip") + ".");
-		expect((await p.browse("s1", ["click", "@e1"])).text).not.toContain("Chrome downloaded");
-		// Chrome saves a file again under the same name.
-		await utimes(join(p.paths.downloads, "report.zip"), new Date(2020, 0, 1), new Date(2020, 0, 1));
-		expect((await p.browse("s1", ["click", "@download"])).text).toContain("Chrome downloaded " + join(p.paths.downloads, "report.zip") + ".");
-	});
-
-	void it("reads a page that is still loading after the wait as it is", async () => {
-		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		loadTimesOut = true;
-		pageText = "Half a page";
-		const clicked = (await p.browse("s1", ["click", "@e1"])).text;
-		expect(clicked).toContain("Page text, all of it:\nHalf a page");
-		expect(clicked).toContain("[ref=e1]");
-		expect(clicked).not.toContain("Timed out");
-	});
-
-	void it("refuses instance-override flags before running anything, and opens local files in ctx.cwd", async () => {
-		const p = pi();
-		await expect(p.browse("s1", ["open", "https://example.com", "--session", "other"])).rejects.toThrow(/not available/);
-		expect(calls).toEqual([]);
-		const local = pathToFileURL(join(root, "site", "index.html")).href;
-		await p.browse("s1", ["open", local]);
-		expect(browserCalls()).toContain("open " + local);
-	});
-
-	void it("tells the user how to fix a Chrome that cannot start on Linux", async () => {
-		const p = pi();
-		const sandbox = await p.browse("s1", ["open", "https://sandbox.test"]);
-		expect(sandbox.text).toContain("AGENT_BROWSER_EXECUTABLE_PATH");
-		expect(sandbox.text).not.toContain("Open tabs");
-		const libs = await p.browse("s1", ["open", "https://libs.test"]);
-		expect(libs.text).toContain("install --with-deps");
-	});
-
-	void it("gives the browser to one session at a time", async () => {
-		const first = pi({ pid: 100 });
-		const second = pi({ pid: 200 });
-		await first.browse("s1", ["open", "https://example.com"]);
-		await expect(second.browse("s2", ["snapshot"])).rejects.toThrow(/another pi session/);
-
-		now += LEASE_IDLE_MS;
-		calls = [];
-		await second.browse("s2", ["snapshot"]);
-		expect(browserCalls()[0]).toBe("close");
-		expect((await second.lease())?.session).toBe("s2");
-		await expect(first.browse("s1", ["snapshot"])).rejects.toThrow(/another pi session/);
-
-		alive.delete(200);
-		await first.browse("s1", ["snapshot"]);
-		expect((await first.lease())?.session).toBe("s1");
-	});
-
-	void it("lets only one of two sessions that ask at the same moment take the browser", async () => {
-		const first = pi({ pid: 100 });
-		const second = pi({ pid: 200 });
-		const results = await Promise.allSettled([first.browse("s1", ["open", "https://example.com"]), second.browse("s2", ["open", "https://example.com"])]);
-		expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
-		const rejected = results.find((result) => result.status === "rejected");
-		expect(rejected?.status === "rejected" ? String(rejected.reason) : "").toMatch(/another pi session/);
-		const files = (await readdir(first.paths.data)).filter((name) => /^lease-\d+\.json$/.test(name));
-		expect(files.length).toBeLessThanOrEqual(2);
-	});
-
-	void it("returns a screenshot as a path and an image, and keeps the newest " + KEEP_SCREENSHOTS, async () => {
-		const p = pi();
-		let last = { text: "", content: [] as Content[] };
-		for (let index = 0; index < KEEP_SCREENSHOTS + 2; index += 1) {
-			now += 1_000;
-			last = await p.browse("s1", ["screenshot", "--annotate"]);
-		}
-		expect(last.text).toMatch(/image\(await tools\.read\(\{ path: ".*screenshot-032\.png" \}\)\)/);
-		expect(last.content.some((part) => part.type === "image" && part.data === Buffer.from("png").toString("base64"))).toBe(true);
-		const kept = await readdir(p.paths.screenshots);
-		expect(kept).toHaveLength(KEEP_SCREENSHOTS);
-		expect(kept).not.toContain("screenshot-001.png");
-	});
-
-	void it("frees the browser when the holding session ends, and closes it when pi quits", async () => {
-		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		calls = [];
-		await p.fire("session_shutdown", { reason: "reload" }, "s1");
-		expect(browserCalls()).toEqual([]);
-		expect((await p.lease())?.session).toBe("s1");
-
-		await p.fire("session_shutdown", { reason: "quit" }, "s2");
-		expect((await p.lease())?.session).toBe("s1");
-
-		await p.fire("session_shutdown", { reason: "quit" }, "s1");
-		expect(browserCalls()).toEqual(["close"]);
-		expect(await p.lease()).toBeUndefined();
-	});
-
-	void it("sends headed Chrome's user agent for the installed version, with navigator.webdriver off", async () => {
-		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		await p.command("s1", "interact https://example.com/login");
-		await p.command("s1", "close");
-		await p.browse("s1", ["snapshot"]);
-
-		const lookups = calls.filter((call) => call.args[0] === "--version");
-		expect(lookups.map((call) => call.command)).toEqual(["/usr/bin/google-chrome"]);
-		expect(lookups[0]?.env["PATH"]).toBe("/usr/bin");
-		const switches = new Set(calls.filter((call) => call.args[0] !== "--version").map((call) => call.env["AGENT_BROWSER_ARGS"]));
-		expect(switches).toEqual(new Set(["--user-agent=" + LINUX_AGENT + "\n--disable-blink-features=AutomationControlled"]));
-
-		await p.command("s1", "status");
-		expect(p.notes.at(-1)).toContain("User agent: " + LINUX_AGENT);
-	});
-
-	void it("keeps Chrome's own user agent when Chrome's version cannot be read", async () => {
-		chromeVersion = "";
-		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		expect(calls.find((call) => call.args[0] === "open")?.env["AGENT_BROWSER_ARGS"]).toBe("--disable-blink-features=AutomationControlled");
-		await p.command("s1", "status");
-		expect(p.notes.at(-1)).toContain("User agent: Chrome's headless default, because Chrome's version could not be read.");
-	});
-
-	void it("follows the Chrome for Testing agent-browser installs", async () => {
-		const browsers = join(home, ".agent-browser", "browsers");
-		await place(join(browsers, "chrome-158.0.8127.88", "chrome"));
-		const p = pi({ chromeOverride: false });
-		await p.browse("s1", ["open", "https://example.com"]);
-		expect(calls.filter((call) => call.args[0] === "--version").map((call) => call.command)).toEqual([join(browsers, "chrome-158.0.8127.88", "chrome")]);
-
-		chromeVersion = "Google Chrome for Testing 159.0.8200.1";
-		await place(join(browsers, "chrome-159.0.8200.1", "chrome-linux64", "chrome"));
-		calls = [];
-		await p.browse("s1", ["snapshot"]);
-		expect(calls.filter((call) => call.args[0] === "--version").map((call) => call.command)).toEqual([
-			join(browsers, "chrome-159.0.8200.1", "chrome-linux64", "chrome"),
+	void it("refuses a build that does not match its digest, and the next session tries again", async () => {
+		publish("1.0.6", `sha256:${"f".repeat(64)}`);
+		expect(await session()).toEqual([
+			["info", "Installing Lightpanda 1.0.6 for pi's browser..."],
+			[
+				"warning",
+				`pi's browser is unavailable: Lightpanda could not be installed (${assetUrl("1.0.6")} does not match its SHA-256 digest). The next session tries again.`,
+			],
 		]);
-		expect(calls.find((call) => call.args[0] === "snapshot")?.env["AGENT_BROWSER_ARGS"]).toContain("Chrome/159.0.0.0 Safari/537.36\n");
+		expect(await storeEntries()).toEqual([]);
+
+		digests.clear();
+		await session();
+		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.6"));
 	});
 
-	void it("sets the browser up again when agent-browser relaunches it over new switches", async () => {
-		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		calls = [];
-		relaunchNext = true;
-		const clicked = await p.browse("s1", ["click", "@e1"]);
-		expect(browserCalls()).toEqual(["click @e1", "set viewport 1280 800", "wait --load load --timeout " + LOAD_WAIT_MS, "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab"]);
-		expect(clicked.text).not.toContain("relaunched");
-
-		calls = [];
-		relaunchNext = true;
-		await p.browse("s1", ["snapshot"]);
-		expect(browserCalls()).toEqual(["snapshot", "set viewport 1280 800"]);
+	void it("refuses a release that lists no digest for the build", async () => {
+		publish("1.0.6", "");
+		expect(await session()).toEqual([
+			[
+				"warning",
+				`pi's browser is unavailable: Lightpanda could not be installed (GitHub lists no SHA-256 digest for ${ASSET} of Lightpanda 1.0.6). The next session tries again.`,
+			],
+		]);
+		expect(requests).toEqual([LATEST_API]);
 	});
 
-});
+	void it("keeps the installed release when an update fails, and looks again a day later", async () => {
+		publish("1.0.5");
+		await session();
 
-void describe("/browser", () => {
-	void it("clear deletes what the browser stores only after confirmation", async () => {
-		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		const abHome = join(home, ".agent-browser");
-		const files = [
-			join(p.paths.profile, "Default", "Cookies"),
-			join(p.paths.screenshots, "shot.png"),
-			join(abHome, "auth", "myapp.json"),
-			join(abHome, ".encryption-key"),
-			join(abHome, "pi.settings"),
-		];
-		const chrome = join(abHome, "browsers", "chrome-158", "chrome");
-		for (const file of [...files, chrome]) {
-			await mkdir(dirname(file), { recursive: true });
-			await writeFile(file, "x");
-		}
+		now += DAY_MS;
+		publish("1.0.6", `sha256:${"f".repeat(64)}`);
+		requests = [];
+		expect(await session()).toEqual([]);
+		expect(requests).toEqual([LATEST_API, assetUrl("1.0.6")]);
+		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.5"));
 
-		p.answer(false);
-		await p.command("s1", "clear");
-		for (const file of files) expect(await exists(file), file).toBe(true);
+		offline = true;
+		requests = [];
+		expect(await session()).toEqual([]);
+		expect(requests).toEqual([]);
 
-		p.answer(true);
-		calls = [];
-		await p.command("s1", "clear");
-		expect(browserCalls()).toEqual(["close"]);
-		for (const file of files) expect(await exists(file), file).toBe(false);
-		expect(await p.lease()).toBeUndefined();
-		expect((await readdir(p.paths.data)).filter((name) => name.includes("lease"))).toEqual([]);
-		expect(await exists(chrome)).toBe(true);
-		expect(p.notes.at(-1)).toMatch(/cleared/);
+		now += DAY_MS;
+		expect(await session()).toEqual([]);
+		expect(requests).toEqual([LATEST_API]);
+		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.5"));
 	});
 
-	void it("interact opens a window and holds tool calls until /browser close", async () => {
-		const p = pi();
-		await p.command("s1", "interact https://example.com/login");
-		const windowCalls = calls.filter((call) => call.env["AGENT_BROWSER_HEADED"] === "1");
-		expect(windowCalls.map((call) => call.args.join(" "))).toEqual(["open https://example.com/login"]);
-		for (const call of windowCalls) {
-			expect(call.env["AGENT_BROWSER_IDLE_TIMEOUT_MS"]).toBeUndefined();
-			expect(call.env["AGENT_BROWSER_NO_XVFB"]).toBe("1");
-		}
-		expect(p.notes.at(-1)).toMatch(/open in a window at https:\/\/example\.com\/login\. Run \/browser close/);
-		expect((await p.lease())?.interacting).toBe(true);
-		await expect(p.browse("s1", ["snapshot"])).rejects.toThrow(/open in a window/);
+	void it("warns when nothing is installed and GitHub cannot be reached", async () => {
+		offline = true;
+		expect(await session()).toEqual([
+			["warning", "pi's browser is unavailable: Lightpanda could not be installed (fetch failed). The next session tries again."],
+		]);
+		expect(await storeEntries()).toEqual([]);
+	});
 
-		calls = [];
-		await p.command("s1", "status");
-		expect(p.notes.at(-1)).toMatch(/open in a window\.[\s\S]*Held by: you, in the window/);
-		await p.command("s1", "close");
-		expect(calls.map((call) => call.env["AGENT_BROWSER_HEADED"])).toEqual(["1", "1"]);
-		expect(p.notes.at(-1)).toMatch(/is closed/);
-		expect(await p.lease()).toBeUndefined();
-
-		calls = [];
-		await p.browse("s1", ["snapshot"]);
-		expect(browserCalls()[0]).toBe("set viewport 1280 800");
-		expect(calls.every((call) => call.env["AGENT_BROWSER_HEADED"] === "0" && call.env["AGENT_BROWSER_IDLE_TIMEOUT_MS"] === String(IDLE_TIMEOUT_MS))).toBe(
-			true,
+	void it("downloads once for sessions that start together", async () => {
+		publish("1.0.6");
+		const notices: Array<[string, string]> = [];
+		let onStart: ((event: unknown, ctx: unknown) => void) | undefined;
+		const extension = register(
+			{ on: (_event: string, handler: (event: unknown, ctx: unknown) => void) => (onStart = handler) } as never,
+			{ fetch: fakeFetch, platform: "linux", arch: "x64", home, now: () => now },
 		);
+		const ctx = { ui: { notify: (message: string, type: string) => notices.push([type, message]) } };
+		onStart?.({ type: "session_start" }, ctx);
+		onStart?.({ type: "session_start" }, ctx);
+		await extension.settled();
+
+		expect(requests).toEqual([LATEST_API, assetUrl("1.0.6")]);
+		expect(notices).toHaveLength(2);
 	});
 
-	void it("interact without a URL opens the page the browser is on, and moves an open window", async () => {
-		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		calls = [];
-		await p.command("s1", "interact");
-		expect(browserCalls()).toEqual(["get url", "close", "open https://example.com"]);
-		expect(calls.find((call) => call.args[0] === "get")?.env["AGENT_BROWSER_HEADED"]).toBe("0");
+	void it("sweeps downloads a dead run left behind", async () => {
+		publish("1.0.6");
+		await mkdir(store, { recursive: true });
+		const dead = join(store, ".install-dead");
+		const live = join(store, ".install-live");
+		await writeFile(dead, "partial");
+		await writeFile(live, "partial");
+		await utimes(dead, (now - 2 * 60 * 60 * 1000) / 1000, (now - 2 * 60 * 60 * 1000) / 1000);
+		await utimes(live, (now - 60 * 1000) / 1000, (now - 60 * 1000) / 1000);
 
-		calls = [];
-		await p.command("s1", "interact https://example.org");
-		expect(browserCalls()).toEqual(["open https://example.org"]);
-		expect(p.notes.at(-1)).toBe("pi's browser window is at https://example.org.");
-		await p.command("s1", "interact");
-		expect(p.notes.at(-1)).toMatch(/already open in a window/);
+		await session();
+		expect(await storeEntries()).toEqual([".install-live", "checked-at", "lightpanda", "version"]);
 	});
 
-	void it("interact asks before taking the browser from a session that is using it", async () => {
-		const first = pi({ pid: 100 });
-		const second = pi({ pid: 200 });
-		await first.browse("s1", ["open", "https://example.com"]);
-		second.answer(false);
-		await second.command("s2", "interact https://example.com/login");
-		expect((await second.lease())?.session).toBe("s1");
-		second.answer(true);
-		await second.command("s2", "interact https://example.com/login");
-		expect(await second.lease()).toMatchObject({ session: "s2", interacting: true });
-		await first.command("s1", "status");
-		expect(first.notes.at(-1)).toMatch(/Held by: another pi session, in a window/);
-	});
-
-	void it("interact refuses what it cannot open before touching the browser", async () => {
-		const p = pi();
-		await p.command("s1", "interact javascript:alert(1)");
-		expect(p.notes.at(-1)).toMatch(/^Usage: \/browser interact \[url\]/);
-		const headless = pi({ display: false });
-		await headless.command("s1", "interact https://example.com");
-		expect(headless.notes.at(-1)).toMatch(/needs a display/);
-		expect(calls).toEqual([]);
-		expect(await p.lease()).toBeUndefined();
-	});
-
-	void it("interact frees the browser when the window cannot open", async () => {
-		const p = pi();
-		await p.command("s1", "interact https://sandbox.test");
-		expect(p.notes.at(-1)).toMatch(/^Could not open https:\/\/sandbox\.test in a window: [\s\S]*No usable sandbox/);
-		expect(browserCalls().at(-1)).toBe("close");
-		expect(await p.lease()).toBeUndefined();
-	});
-
-	void it("status reports the state and the holder", async () => {
-		const p = pi();
-		await p.command("s1", "");
-		expect(p.notes.at(-1)).toMatch(/not running\.[\s\S]*Held by: no session/);
-		await p.browse("s1", ["open", "https://example.com"]);
-		await p.command("s1", "");
-		expect(p.notes.at(-1)).toMatch(/running headless\.[\s\S]*Tabs:[\s\S]*Held by: this session/);
-		await p.command("s2", "status");
-		expect(p.notes.at(-1)).toMatch(/Held by: another pi session \(pid 100, idle 0 min\)/);
-	});
-
-	void it("refuses unknown subcommands and stray words, and completes its subcommands", async () => {
-		const p = pi();
-		await p.command("s1", "login https://example.com");
-		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
-		await p.command("s1", "close now");
-		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
-		expect(calls).toEqual([]);
-		await p.command("s1", "close");
-		expect(p.notes.at(-1)).toBe("pi's browser was not running.");
-
-		expect(p.complete("")?.map((item) => item.value)).toEqual(["status", "interact", "close", "clear"]);
-		expect(p.complete("in")).toEqual([{ value: "interact", label: "interact", description: expect.stringContaining("window") as unknown as string }]);
-		expect(p.complete("x")).toBeNull();
+	void it("warns on a platform Lightpanda publishes no build for, without downloading", async () => {
+		expect(await session({ platform: "win32", arch: "x64" })).toEqual([
+			["warning", "pi's browser is unavailable: Lightpanda publishes no build for win32 on x64."],
+		]);
+		expect(requests).toEqual([]);
 	});
 });
-
-void describe("chromeUserAgent", () => {
-	void it("names the platform as Chrome's reduced user agent does", () => {
-		expect(chromeUserAgent("darwin", 158)).toBe(
-			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
-		);
-		expect(chromeUserAgent("linux", 158)).toBe(LINUX_AGENT);
-		expect(chromeUserAgent("win32", 158)).toBeUndefined();
-	});
-});
-
-void describe("chromeExecutable", () => {
-	void it("finds the Chrome agent-browser launches", async () => {
-		const paths = browserPaths({}, home);
-		const browsers = join(home, ".agent-browser", "browsers");
-		expect(await chromeExecutable({}, paths, "linux")).toBeUndefined();
-
-		await place(join(browsers, "chrome-157.0.7000.1", "chrome"));
-		await place(join(browsers, "chrome-158.0.8127.88", "chrome-linux64", "chrome"));
-		await mkdir(join(browsers, "chrome-159.0.8200.1"), { recursive: true });
-		expect(await chromeExecutable({}, paths, "linux")).toBe(join(browsers, "chrome-158.0.8127.88", "chrome-linux64", "chrome"));
-
-		const app = join(browsers, "chrome-158.0.8127.88", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing");
-		await place(app);
-		expect(await chromeExecutable({}, paths, "darwin")).toBe(app);
-		expect(await chromeExecutable({ AGENT_BROWSER_EXECUTABLE_PATH: "/usr/bin/google-chrome" }, paths, "linux")).toBe("/usr/bin/google-chrome");
-	});
-});
-
-void describe("install", () => {
-	const npmCalls = () => calls.filter((call) => call.command === "npm").map((call) => call.args[0] ?? "");
-
-	void it("installs agent-browser and Chrome on first use, then checks npm at most daily", async () => {
-		const p = pi({ override: false });
-		await p.browse("s1", ["open", "https://example.com"]);
-		expect(npmCalls()).toEqual(["view", "install"]);
-		const chrome = calls.find((call) => call.command !== "npm");
-		expect(chrome?.args).toEqual(["install"]);
-		for (const call of calls.filter((call) => call.command === "npm" || call.args[0] === "install")) {
-			expect(call.env["PATH"]).toBe("/usr/bin");
-			expect(call.env["npm_config_registry"]).toBe("https://registry.npmjs.org/");
-		}
-
-		calls = [];
-		now += 60_000;
-		await p.browse("s1", ["snapshot"]);
-		expect(npmCalls()).toEqual([]);
-
-		now += 24 * 60 * 60_000;
-		await p.browse("s1", ["snapshot"]);
-		expect(npmCalls()).toEqual(["view"]);
-
-		calls = [];
-		npmLatest = "0.46.0";
-		now += 24 * 60 * 60_000;
-		await p.browse("s1", ["snapshot"]);
-		expect(npmCalls()).toEqual(["view", "install"]);
-
-		calls = [];
-		npmOnline = false;
-		now += 24 * 60 * 60_000;
-		await p.browse("s1", ["snapshot"]);
-		expect(browserCalls()).toContain("snapshot");
-		calls = [];
-		now += 60_000;
-		await p.browse("s1", ["snapshot"]);
-		expect(npmCalls()).toEqual([]);
-	});
-
-	void it("takes no lease when the first install fails", async () => {
-		const p = pi({ override: false });
-		npmOnline = false;
-		await expect(p.browse("s1", ["open", "https://example.com"])).rejects.toThrow(/unavailable/);
-		expect(await p.lease()).toBeUndefined();
-	});
-});
-

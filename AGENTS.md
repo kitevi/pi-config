@@ -26,7 +26,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 
 - Do not build `tool_call` guards, shell parsers, path blocklists, or strict subcommand allowlists to force the model onto a tool. A coding agent has full shell access, so command filters are never a security boundary; they only create false blocks on normal project work and dead-ends that fight the model's post-trained instincts.
 - Make the intended tool the path of least resistance through prompt routing (`APPEND_SYSTEM.md`), tool descriptions, and self-sufficient tool outputs (such as returning the page text preview, fresh element refs, saved file paths, and recovery hints directly in the result).
-- Reserve mechanical checks for true runtime invariants — such as stopping git from hanging on an interactive terminal editor (`extensions/git-editor-guard.ts`) or refusing flags that would detach a managed daemon from its own session (`extensions/browser.ts`).
+- Reserve mechanical checks for true runtime invariants — such as stopping git from hanging on an interactive terminal editor (`extensions/git-editor-guard.ts`).
 
 ## Sources and runtime targets
 
@@ -48,7 +48,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 - `extensions/settle-compact.ts` compacts once the agent settles at 90% or more of the model window; `npm:@sting8k/pi-vcc` writes the summary without an LLM call (`pi-vcc-config.json`).
 - `extensions/code-search.ts` adds the `code_search` tool; it runs probe without an index and downloads it on first use, never during reconciliation — see `docs/code-search.md`.
 - `skills/codebase-search` is hidden from the model (`disable-model-invocation: true`): it runs codebase-memory-mcp through its POSIX sh wrapper `scripts/cbm` only after the user types `/skill:codebase-search`, and its graph then replaces `code_search` for that session — see `docs/codebase-search.md`.
-- `extensions/browser.ts` gives pi one headless Chrome through agent-browser, with a persistent profile in `~/.local/share/pi-browser/` and one pi session holding it at a time; `/browser clear` wipes its data. No tool list declares it, the first call installs and starts it, and the web section of `APPEND_SYSTEM.md` tells the model when to use it instead of Keenable — see `docs/browser.md`.
+- `mcp.json` declares Lightpanda's own MCP server as `browser`, so codemode scripts call its tools as `mcp__browser__*` with Lightpanda's descriptions. `extensions/browser.ts` keeps `~/.cache/pi-lightpanda/lightpanda` installed and current: it checks for a newer release at most once a day when a session starts, never during reconciliation. The web section of `APPEND_SYSTEM.md` tells the model when to use it instead of Keenable — see `docs/browser.md`.
 
 ## External references
 
