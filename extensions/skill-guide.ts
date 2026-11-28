@@ -7,6 +7,9 @@
  * stays in the transcript for scrollback and resumed sessions. The renderer
  * collects the list on every frame: session_start fires before skill discovery
  * finishes, so a list captured at append time would miss skills that load late.
+ * It never throws: pi keeps drawing the entries built before a reload or session
+ * replacement, when this extension's pi is already invalidated, so a frame in
+ * that window draws the last list read.
  * It also lays the list out for the current width on every frame: names and
  * when text in two columns where every row fits on one line, else each name on
  * its own line with its when text indented below.
@@ -250,11 +253,36 @@ export function renderSkillGuideLines(
 	return lines;
 }
 
+/**
+ * Reads the current skill commands and remembers them.
+ *
+ * A renderer runs outside pi's extension error handling, and pi keeps drawing the
+ * entries built before a reload or session replacement, whose captured pi is
+ * invalidated: every call through it throws. A throw there reaches the process's
+ * uncaughtException handler and exits pi, so that window keeps the last list read
+ * and the next frame with a live pi refreshes it.
+ */
+function commandCache(pi: ExtensionAPI): () => SlashCommandInfo[] {
+	let commands: SlashCommandInfo[] = [];
+	return () => {
+		try {
+			commands = pi.getCommands();
+		} catch {
+			// A replaced runtime invalidated this pi; the entry still has to draw.
+		}
+		return commands;
+	};
+}
+
 /** Lays out the current list on every frame, so late skills and terminal resizes both show. */
-function guideComponent(pi: ExtensionAPI, config: SkillGuideConfig, theme: SkillGuideTheme): Component {
+function guideComponent(
+	commands: () => SlashCommandInfo[],
+	config: SkillGuideConfig,
+	theme: SkillGuideTheme,
+): Component {
 	return {
 		render(width: number): readonly string[] {
-			return renderSkillGuideLines(collectSkillGuideEntries(pi.getCommands(), config), config, theme, width);
+			return renderSkillGuideLines(collectSkillGuideEntries(commands(), config), config, theme, width);
 		},
 		invalidate(): void {},
 	};
@@ -283,8 +311,10 @@ export function registerSkillGuide(pi: ExtensionAPI, loadConfig: ConfigLoader = 
 		pi.appendEntry(ENTRY_TYPE);
 	};
 
+	// One cache for the extension instance, so every guide entry shares what was last read.
+	const commands = commandCache(pi);
 	pi.registerEntryRenderer(ENTRY_TYPE, (_entry, _options, theme) =>
-		config ? guideComponent(pi, config, theme) : undefined,
+		config ? guideComponent(commands, config, theme) : undefined,
 	);
 
 	pi.on("session_start", (event, ctx) => {

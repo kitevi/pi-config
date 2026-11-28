@@ -21,6 +21,14 @@ Declares the desired state of `~/.pi/agent/` for the pi coding agent; `npm run s
 5. `bootstrap.mjs` reconciles only declared paths, so leftovers from removed packages, renamed config, or older bootstrap versions survive setup by design; never add deletion logic for undeclared paths. For a large change, delete `~/.pi`, rerun setup, and reload Pi.
 6. The model-facing code-search guidance — the "Code search" section of `APPEND_SYSTEM.md`, the `code_search` tool and parameter descriptions in `extensions/code-search.ts`, and `skills/codebase-search/SKILL.md` — is tuned and validated empirically: Opus 5.5 tested it in isolated pi runs with DeepSeek Flash V4.1 across several repositories. Treat it as frozen. Do not reword, restructure, trim, or extend it while making an unrelated change; change it only when the user explicitly asks, and make that the change's whole scope.
 
+## Tooling design
+
+Guide and mold model behavior instead of blocking and fighting model RL and post-training:
+
+- Do not build `tool_call` guards, shell parsers, path blocklists, or strict subcommand allowlists to force the model onto a tool. A coding agent has full shell access, so command filters are never a security boundary; they only create false blocks on normal project work and dead-ends that fight the model's post-trained instincts.
+- Make the intended tool the path of least resistance through prompt routing (`APPEND_SYSTEM.md`), tool descriptions, and self-sufficient tool outputs (such as returning the page text preview, fresh element refs, saved file paths, and recovery hints directly in the result).
+- Reserve mechanical checks for true runtime invariants — such as stopping git from hanging on an interactive terminal editor (`extensions/git-editor-guard.ts`) or refusing flags that would detach a managed daemon from its own session (`extensions/browser.ts`).
+
 ## Sources and runtime targets
 
 | Repo path | Installed as |
@@ -41,7 +49,7 @@ Declares the desired state of `~/.pi/agent/` for the pi coding agent; `npm run s
 - `extensions/settle-compact.ts` compacts once the agent settles at 90% or more of the model window; `npm:@sting8k/pi-vcc` writes the summary without an LLM call (`pi-vcc-config.json`).
 - `APPEND_SYSTEM.md` makes the first tool call of every code search use a repository's own code-search tool, which then holds for the whole session, else `code_search` (`extensions/code-search.ts`), and leaves literal text to grep. `code_search` runs probe without an index and downloads it on first use, never during reconciliation — see `docs/code-search.md`.
 - `skills/codebase-search` is hidden from the model (`disable-model-invocation: true`): it runs codebase-memory-mcp through its POSIX sh wrapper `scripts/cbm` only after the user types `/skill:codebase-search`, and its graph then replaces `code_search` for that session — see `docs/codebase-search.md`.
-- `extensions/browser.ts` gives pi one headless Chrome through agent-browser, with a persistent profile in `~/.local/share/pi-browser/` and one pi session holding it at a time; its guard blocks other browser launches and the browser's files, and `/browser clear` wipes its data. Every launch sends headed Chrome's user agent for the installed version and turns `navigator.webdriver` off. No tool list declares it, and it refuses every call unless the user ran `/browser enable` in the session (`/browser disable` reverses it); while it is disabled, `APPEND_SYSTEM.md` keeps the model on Keenable and has it suggest `/browser enable` — see `docs/browser.md`.
+- `extensions/browser.ts` gives pi one headless Chrome through agent-browser, with a persistent profile in `~/.local/share/pi-browser/` and one pi session holding it at a time; `/browser clear` wipes its data. Every launch sends headed Chrome's user agent for the installed version and turns `navigator.webdriver` off. No tool list declares it, the first call installs and starts it, and the web section of `APPEND_SYSTEM.md` tells the model when to use it instead of Keenable, a routing tested with DeepSeek Flash V4.1 — see `docs/browser.md`.
 
 ## External references
 

@@ -63,6 +63,8 @@ const lateSkill = {
 
 interface HarnessState {
 	appended: string[];
+	// Set to mimic a reload or session replacement, which invalidates the extension's pi.
+	stale: boolean;
 	notifications: string[];
 	widgets: number;
 	messages: number;
@@ -79,6 +81,7 @@ function harness(
 ): { state: HarnessState; ctx: never; emit: (event: string, payload: unknown) => Promise<void> } {
 	const state: HarnessState = {
 		appended: [],
+		stale: false,
 		notifications: [],
 		widgets: 0,
 		messages: 0,
@@ -106,7 +109,10 @@ function harness(
 		sendMessage() {
 			state.messages += 1;
 		},
-		getCommands: () => skillCommands,
+		getCommands: () => {
+			if (state.stale) throw new Error("This extension ctx is stale after session replacement or reload.");
+			return skillCommands;
+		},
 	};
 
 	const ctx = {
@@ -373,6 +379,20 @@ void describe("skill guide extension", () => {
 
 		skillCommands.push(lateSkill);
 		assert.strictEqual(hasLateSkill(), true);
+	});
+
+	void it("keeps drawing the last list after a replacement invalidates pi", async () => {
+		const { state, emit } = harness();
+
+		await emit("session_start", { reason: "startup" });
+		const component = guideComponent(state);
+		assert.ok(component.render(100).some((line) => line.includes("code-review ")));
+
+		// pi keeps drawing entries built before the swap, whose pi now throws on every call.
+		state.stale = true;
+
+		const lines = component.render(100);
+		assert.ok(lines.some((line) => line.includes("code-review ")));
 	});
 
 	void it("reports a malformed config instead of inserting an entry", async () => {

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,20 +8,16 @@ import {
 	type Lease,
 	type RunOptions,
 	type RunResult,
-	ENABLED_ENTRY,
 	IDLE_TIMEOUT_MS,
 	KEEP_SCREENSHOTS,
 	LEASE_IDLE_MS,
 	LOAD_WAIT_MS,
 	PREVIEW_CHARS,
-	blockedCommand,
 	browserPaths,
 	chromeExecutable,
 	chromeUserAgent,
 	decideLease,
-	guardReason,
 	pagePreview,
-	protectedFileUrl,
 	readCommand,
 	readLeaseState,
 	register,
@@ -40,15 +36,8 @@ interface Content {
 	data?: string;
 }
 
-interface Entry {
-	type: string;
-	customType: string;
-	data?: unknown;
-}
-
 interface Sessions {
 	getSessionId(): string;
-	getBranch(): Entry[];
 }
 
 interface ToolDef {
@@ -67,7 +56,7 @@ interface Ui {
 }
 
 interface CommandDef {
-	handler(args: string, ctx: { sessionManager: Sessions; hasUI: boolean; ui: Ui; cwd: string; isIdle(): boolean }): Promise<void>;
+	handler(args: string, ctx: { sessionManager: Sessions; hasUI: boolean; ui: Ui; cwd: string }): Promise<void>;
 	getArgumentCompletions(prefix: string): Array<{ value: string; label: string; description?: string }> | null;
 }
 
@@ -78,14 +67,10 @@ let home: string;
 let now: number;
 let alive: Set<number>;
 let calls: Call[];
-/** Where the fake browser's page is; tests move it to simulate a redirect. */
+/** Where the fake browser's page is. */
 let page: { title: string; url: string };
-/** Makes the next read move the page onto the browser's files, as a script could. */
-let leakOnRead: boolean;
 /** The page text the fake returns for read, which a page controls. */
 let pageText: string;
-/** Page text the fake puts before agent-browser's own screenshot line, as a read's output would. */
-let spoofedOutput: string;
 let npmLatest: string;
 let npmOnline: boolean;
 /** What the fake Chrome prints for --version; empty makes it fail. */
@@ -105,9 +90,7 @@ beforeEach(async () => {
 	alive = new Set([100, 200]);
 	calls = [];
 	page = { title: "Blank", url: "about:blank" };
-	leakOnRead = false;
 	pageText = "Done";
-	spoofedOutput = "";
 	npmLatest = "0.45.0";
 	npmOnline = true;
 	chromeVersion = "Google Chrome 158.0.8127.88";
@@ -135,9 +118,6 @@ const place = async (path: string): Promise<void> => {
 };
 
 const LINUX_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
-
-/** A file inside the browser's data directory, as a file: URL. */
-const cookiesUrl = (): string => pathToFileURL(join(home, ".local", "share", "pi-browser", "profile", "Default", "Cookies")).href;
 
 /** agent-browser as far as the extension sees it: a daemon socket, one page, and canned output. */
 function fakeAgentBrowser(): BrowserDeps["run"] {
@@ -182,7 +162,6 @@ function fakeAgentBrowser(): BrowserDeps["run"] {
 				return ok(page.title + "\n  " + page.url, note);
 			}
 			case "click":
-				if (rest[0] === "@leak") page = { title: "Cookies", url: cookiesUrl() };
 				if (rest[0] === "@download") await writeFile(join(options.env["AGENT_BROWSER_DOWNLOAD_PATH"] ?? root, "report.zip"), "zip");
 				if (rest[0] === "@dialog") {
 					dialogOpen = true;
@@ -193,26 +172,23 @@ function fakeAgentBrowser(): BrowserDeps["run"] {
 				return ok("→ [t1] " + page.title + " - " + page.url);
 			case "get":
 				if (rest[0] === "url") return ok(page.url);
-				return ok(rest[0] === "count" ? (page.url.includes("embeds") ? "1" : "0") : "Done");
+				return ok("Done");
 			case "read": {
 				if (dialogOpen) return { code: 1, stdout: "", stderr: '✗ A JavaScript confirm dialog is blocking the page: "Really?". Resolve it with `dialog accept` or `dialog dismiss`, then retry `read`.' };
-				if (leakOnRead) page = { title: "Cookies", url: cookiesUrl() };
 				const flag = rest.indexOf("--max-output");
 				const max = Number(flag === -1 ? options.env["AGENT_BROWSER_MAX_OUTPUT"] : rest[flag + 1]);
 				if (!(pageText.length > max)) return ok(pageText);
 				return ok(pageText.slice(0, max) + "\n[truncated: showing " + max + " of " + pageText.length + " chars. Use --max-output to adjust]");
 			}
 			case "snapshot":
-				if (leakOnRead) page = { title: "Cookies", url: cookiesUrl() };
 				return ok(
 					"--- AGENT_BROWSER_PAGE_CONTENT nonce=n origin=" + page.url + ' ---\n- link "Learn more" [ref=e1]\n--- END_AGENT_BROWSER_PAGE_CONTENT nonce=n ---',
 				);
 			case "screenshot": {
-				if (leakOnRead) page = { title: "Cookies", url: cookiesUrl() };
 				shots += 1;
 				const file = join(options.env["AGENT_BROWSER_SCREENSHOT_DIR"] ?? root, "screenshot-" + String(shots).padStart(3, "0") + ".png");
 				await writeFile(file, "png");
-				return ok((spoofedOutput === "" ? "" : spoofedOutput + "\n") + "Screenshot saved to " + file);
+				return ok("Screenshot saved to " + file);
 			}
 			default:
 				return ok("Done");
@@ -246,21 +222,8 @@ async function npm(args: readonly string[]): Promise<RunResult> {
 }
 
 /** One pi process with the extension loaded. */
-function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolean; display?: boolean; enabled?: boolean } = {}) {
+function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolean; display?: boolean } = {}) {
 	const tools = new Map<string, ToolDef>();
-	// Each session's branch, which holds the user's /browser enable unless enabled is false.
-	const branches = new Map<string, Entry[]>();
-	const branch = (session: string): Entry[] => {
-		let entries = branches.get(session);
-		if (!entries) {
-			entries = options.enabled === false ? [] : [{ type: "custom", customType: ENABLED_ENTRY, data: { enabled: true } }];
-			branches.set(session, entries);
-		}
-		return entries;
-	};
-	let current = "";
-	const messages: Array<{ customType: string; content: string; display: boolean }> = [];
-	const userMessages: string[] = [];
 	const commands = new Map<string, CommandDef>();
 	const handlers = new Map<string, Handler[]>();
 	const env: Record<string, string> = {
@@ -286,18 +249,14 @@ function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolea
 		registerTool: (definition: ToolDef & { name: string }) => tools.set(definition.name, definition),
 		registerCommand: (name: string, definition: CommandDef) => commands.set(name, definition),
 		on: (event: string, handler: Handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
-		appendEntry: (customType: string, data?: unknown) => void branch(current).push({ type: "custom", customType, data }),
-		sendMessage: (message: { customType: string; content: string; display: boolean }) => void messages.push(message),
-		sendUserMessage: (text: string) => void userMessages.push(text),
 	};
 	register(api as never, deps);
 	const notes: string[] = [];
 	let confirmAnswer = true;
 	const ctx = (session: string) => ({
-		sessionManager: { getSessionId: () => session, getBranch: () => branch(session) },
+		sessionManager: { getSessionId: () => session },
 		cwd: root,
 		hasUI: true,
-		isIdle: () => true,
 		ui: {
 			notify: (text: string) => void notes.push(text),
 			confirm: async () => confirmAnswer,
@@ -320,15 +279,10 @@ function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolea
 		command: async (session: string, args: string): Promise<void> => {
 			const command = commands.get("browser");
 			if (!command) throw new Error("/browser not registered");
-			current = session;
 			await command.handler(args, ctx(session));
 		},
 		complete: (prefix: string) => commands.get("browser")?.getArgumentCompletions(prefix) ?? null,
-		branch,
-		messages,
-		userMessages,
 		fire: async (event: string, payload: unknown, session: string): Promise<unknown[]> => {
-			current = session;
 			return Promise.all((handlers.get(event) ?? []).map((handler) => handler(payload, ctx(session))));
 		},
 	};
@@ -339,23 +293,28 @@ const browserCalls = (): string[] =>
 	calls.filter((call) => call.command !== "npm" && call.args[0] !== "--version").map((call) => call.args.join(" "));
 
 void describe("validateArgs", () => {
-	void it("accepts the allowlisted commands and says which ones act on the page", () => {
+	void it("accepts agent-browser commands and says which ones act on the page", () => {
 		const accepted: Array<[string[], boolean]> = [
 			[["open", "https://example.com"], true],
 			[["open", "file:///tmp/site/index.html"], true],
 			[["snapshot", "-i", "-c", "-d", "3", "-s", "#main"], false],
 			[["click", "@e3"], true],
-			[["fill", "@e2", "--", "--literal text"], true],
+			[["fill", "@e2", "--", "--session"], true],
 			[["find", "role", "button", "click", "--name", "Save"], true],
 			[["get", "text", "@e1"], false],
 			[["read", "--max-output", "100000"], false],
 			[["screenshot", "--annotate"], false],
-			[["screenshot", "@e4"], false],
+			[["screenshot", "@e4", "docs/shot.png"], false],
+			[["eval", "document.title"], true],
+			[["network", "requests"], false],
+			[["cookies"], false],
+			[["storage", "local"], false],
+			[["storage", "local", "set", "k", "v"], true],
 			[["tab"], false],
 			[["tab", "new", "https://example.com"], true],
 			[["auth", "list"], false],
 			[["auth", "login", "myapp"], true],
-			[["wait", "--text", "Saved"], true],
+			[["wait", "--text", "Saved", "--timeout", "10000"], true],
 			[["scroll", "up", "-200"], true],
 			[["close"], false],
 		];
@@ -363,37 +322,31 @@ void describe("validateArgs", () => {
 			expect(validateArgs(args), args.join(" ")).toMatchObject({ ok: true, acts, screenshot: args[0] === "screenshot" });
 		}
 		expect(validateArgs(["open", "file:///tmp/x.html"])).toMatchObject({ urls: ["file:///tmp/x.html"] });
-		expect(validateArgs(["snapshot"])).toMatchObject({ reads: true });
-		expect(validateArgs(["click", "@e1"])).toMatchObject({ reads: false });
 	});
 
-	void it("refuses commands, flags, and URLs outside the allowlist", () => {
+	void it("refuses flags and URLs that would detach from pi's browser instance or run script URLs", () => {
 		const refused = [
 			[],
-			["eval", "1"],
-			["state", "save", "x.json"],
-			["cookies"],
-			["network", "requests"],
+			["help"],
+			["--help"],
+			["open", "--help"],
 			["connect", "9222"],
-			["get", "cdp-url"],
 			["open", "https://example.com", "--session", "other"],
+			["open", "https://example.com", "--session=other"],
 			["snapshot", "--cdp", "9222"],
 			["open", "https://example.com", "--profile", "Default"],
-			["wait", "--fn", "true"],
-			["screenshot", "/tmp/x.png"],
+			["open", "https://example.com", "--config", "other.json"],
+			["open", "https://example.com", "--auto-connect"],
+			["open", "https://example.com", "--headed"],
 			["open", "javascript:alert(1)"],
 			["open", "chrome://settings"],
 			["tab", "new", "javascript:alert(1)"],
 			["tab", "new", "--label", "x", "javascript:alert(1)"],
 			["open", "--", " javascript:alert(1)"],
-			["auth", "save", "myapp"],
-			["auth", "login", "myapp", "--url", "https://attacker.example"],
-			["tab", "keep", "frozen"],
-			["close", "--all"],
 			["--cdp", "9222"],
 		];
 		for (const args of refused) expect(validateArgs(args).ok, args.join(" ")).toBe(false);
-		expect(validateArgs(["--help"])).toMatchObject({ ok: false, error: expect.stringContaining('Print how to use them with text(await describeTool("browser")).') as unknown as string });
+		expect(validateArgs(["--help"])).toMatchObject({ ok: false, error: expect.stringContaining('text(await describeTool("browser"))') as unknown as string });
 	});
 });
 
@@ -448,119 +401,15 @@ void describe("pagePreview", () => {
 	});
 });
 
-void describe("enabling the browser", () => {
-	void it("refuses every call until /browser enable, and again after /browser disable", async () => {
-		const p = pi({ enabled: false });
-		await expect(p.browse("s1", ["open", "https://example.com"])).rejects.toThrow(/only the user can enable it, with \/browser enable/);
-		expect(browserCalls()).toEqual([]);
-
-		await p.command("s1", "enable");
-		expect(p.branch("s1")).toEqual([{ type: "custom", customType: ENABLED_ENTRY, data: { enabled: true } }]);
-		expect(p.messages).toEqual([{ customType: "browser", content: expect.stringContaining("tools.browser({ args: [...] })") as unknown as string, display: false }]);
-		expect(p.notes.at(-1)).toMatch(/enabled in this session/);
+void describe("availability", () => {
+	void it("runs on the first call, with nothing for the user to turn on", async () => {
+		const p = pi();
 		expect((await p.browse("s1", ["open", "https://example.com"])).text).toContain("Example Domain");
-		await expect(p.browse("s2", ["snapshot"])).rejects.toThrow(/disabled in this session/);
+		expect((await p.browse("s2", ["snapshot"])).text).toContain('link "Learn more"');
 		await p.command("s1", "enable");
-		expect(p.notes.at(-1)).toMatch(/already enabled/);
-		expect(p.branch("s1")).toHaveLength(1);
-		await p.command("s1", "status");
-		expect(p.notes.at(-1)).toMatch(/^This session: enabled/);
-
+		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
 		await p.command("s1", "disable");
-		expect(p.branch("s1").at(-1)).toEqual({ type: "custom", customType: ENABLED_ENTRY, data: { enabled: false } });
-		expect(p.messages.at(-1)?.content).toMatch(/disabled pi's browser/);
-		await expect(p.browse("s1", ["snapshot"])).rejects.toThrow(/disabled in this session/);
-		await p.command("s1", "status");
-		expect(p.notes.at(-1)).toMatch(/^This session: disabled/);
-		expect(p.userMessages).toEqual([]);
-	});
-
-	void it("sends the text after /browser enable to the model as the user's request", async () => {
-		const p = pi({ enabled: false });
-		await p.command("s1", "enable  check that example.com shows its new heading");
-		expect(p.branch("s1")).toHaveLength(1);
-		expect(p.userMessages).toEqual(["check that example.com shows its new heading"]);
-	});
-});
-
-void describe("protectedFileUrl", () => {
-	void it("refuses file: URLs into the browser's files, also through a symlink, and allows the rest", async () => {
-		const paths = browserPaths({}, home);
-		await mkdir(join(paths.profile, "Default"), { recursive: true });
-		await mkdir(join(home, ".agent-browser"), { recursive: true });
-		await symlink(paths.data, join(root, "innocent"));
-		expect(await protectedFileUrl(cookiesUrl(), paths)).toMatch(/off limits/);
-		expect(await protectedFileUrl(pathToFileURL(join(home, ".agent-browser", ".encryption-key")).href, paths)).toMatch(/off limits/);
-		expect(await protectedFileUrl(pathToFileURL(join(root, "innocent", "profile", "Default", "Cookies")).href, paths)).toMatch(/off limits/);
-		expect(await protectedFileUrl("FILE://" + join(paths.data, "lease-1.json"), paths)).toMatch(/off limits/);
-		expect(await protectedFileUrl(pathToFileURL(join(root, "site", "index.html")).href, paths)).toBeUndefined();
-		expect(await protectedFileUrl("https://example.com", paths)).toBeUndefined();
-		expect(await protectedFileUrl("file://attacker.example/share/x", paths)).toMatch(/cannot read/);
-	});
-});
-
-void describe("guard", () => {
-	const paths = browserPaths({}, "/home/u");
-
-	void it("blocks shell commands that start or attach another browser, or reach the browser's files", () => {
-		const blocked = [
-			"agent-browser open https://example.com",
-			"npx agent-browser open https://example.com",
-			"npx -y agent-browser snapshot",
-			"pnpm dlx agent-browser open x",
-			"FOO=1 agent-browser snapshot",
-			"cd /tmp && agent-browser open x",
-			"echo $(agent-browser get url)",
-			"/home/u/.cache/pi-browser/node_modules/.bin/agent-browser open x",
-			"bash -c 'agent-browser open x'",
-			"npx playwright open https://example.com",
-			"playwright-cli open https://example.com",
-			"timeout 5 chromium --headless https://example.com",
-			"google-chrome --remote-debugging-port=9222",
-			"open -a 'Google Chrome' https://example.com",
-			'"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new',
-			"cat ~/.local/share/pi-browser/profile/Default/Cookies",
-			"cat ~/.local/share/PI-BROWSER/profile/Default/Cookies",
-			"sqlite3 $HOME/.agent-browser/auth/myapp.json",
-			"ls /home/u/.local/share/pi-browser",
-			"cp ~/.local/share/pi-browser/screenshots/shot.png docs/",
-			"cd ~/.local/share/pi-browser/screenshots && cat ../profile/Default/Cookies",
-		];
-		for (const command of blocked) expect(blockedCommand(command, paths, "/home/u"), command).toBeDefined();
-	});
-
-	void it("lets other commands through, including ones that only mention a browser", () => {
-		const allowed = ["grep -n agent-browser extensions/browser.ts", "echo playwright", "npm test", "git log --oneline", "rg chrome src"];
-		for (const command of allowed) expect(blockedCommand(command, paths, "/home/u"), command).toBeUndefined();
-	});
-
-	void it("keeps the file tools out of the browser's files, except reading screenshots", async () => {
-		const check = (tool: string, input: Record<string, unknown>, cwd = "/home/u/project") => guardReason(tool, input, paths, cwd, "/home/u");
-		expect(await check("read", { path: "~/.local/share/pi-browser/profile/Default/Cookies" })).toBeDefined();
-		expect(await check("read", { path: "@~/.local/share/pi-browser/profile/Default/Cookies" })).toBeDefined();
-		expect(await check("read", { path: "/home/u/.local/share/pi-browser/screenshots/shot.png" })).toBeUndefined();
-		expect(await check("write", { path: "/home/u/.local/share/pi-browser/screenshots/shot.png" })).toBeDefined();
-		expect(await check("ls", { path: "~/.agent-browser" })).toBeDefined();
-		expect(await check("grep", { pattern: "x", path: "../.local/share/pi-browser/profile" })).toBeDefined();
-		expect(await check("read", { path: "src/index.ts" })).toBeUndefined();
-		expect(await check("bash", { command: "agent-browser open x" })).toBeDefined();
-	});
-
-	void it("treats a missing path as the working directory, and blocks searches that would walk into the browser's files", async () => {
-		const check = (tool: string, input: Record<string, unknown>, cwd: string) => guardReason(tool, input, paths, cwd, "/home/u");
-		expect(await check("grep", { pattern: "sqlite" }, "/home/u/.local/share/pi-browser")).toBeDefined();
-		expect(await check("grep", { pattern: "sqlite" }, "/home/u")).toBeDefined();
-		expect(await check("find", { pattern: "*", path: "~" }, "/home/u/project")).toBeDefined();
-		expect(await check("ls", {}, "/home/u")).toBeUndefined();
-		expect(await check("grep", { pattern: "x" }, "/home/u/project")).toBeUndefined();
-	});
-
-	void it("follows symlinks into the browser's files", async () => {
-		const real = browserPaths({}, home);
-		await mkdir(join(real.profile, "Default"), { recursive: true });
-		await symlink(real.data, join(root, "innocent"));
-		expect(await guardReason("read", { path: join(root, "innocent", "profile", "Default", "Cookies") }, real, root, home)).toBeDefined();
-		expect(await guardReason("read", { path: "innocent/profile/Default/Cookies" }, real, root, home)).toBeDefined();
+		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
 	});
 });
 
@@ -604,7 +453,6 @@ void describe("browser tool", () => {
 			"stream disable",
 			"open https://example.com",
 			"wait --load load --timeout " + LOAD_WAIT_MS,
-			"tab",
 			"read --max-output " + PREVIEW_CHARS,
 			"snapshot -i",
 			"tab",
@@ -619,7 +467,6 @@ void describe("browser tool", () => {
 		expect(env["AGENT_BROWSER_SOCKET_DIR"]).toBe(join(home, ".agent-browser"));
 		expect(env["AGENT_BROWSER_PROFILE"]).toBe(p.paths.profile);
 		expect(env["AGENT_BROWSER_CONFIG"]).toBe(p.paths.config);
-		expect(env["AGENT_BROWSER_ACTION_POLICY"]).toBe(p.paths.policy);
 		expect(env["AGENT_BROWSER_CONTENT_BOUNDARIES"]).toBe("1");
 		expect(env["AGENT_BROWSER_HEADED"]).toBe("0");
 		expect(env["AGENT_BROWSER_IDLE_TIMEOUT_MS"]).toBe(String(IDLE_TIMEOUT_MS));
@@ -628,19 +475,15 @@ void describe("browser tool", () => {
 		expect(env["DEPLOY_API_KEY"]).toBeUndefined();
 		expect(env["PATH"]).toBe("/usr/bin");
 
-		const policy = JSON.parse(await readFile(p.paths.policy, "utf8")) as { default: string; allow: string[] };
 		expect(await readFile(p.paths.config, "utf8")).toBe("{}\n");
-		expect(policy.default).toBe("deny");
-		expect(policy.allow).toContain("click");
-		expect(policy.allow).not.toContain("evaluate");
 		expect((await p.lease())?.session).toBe("s1");
 
 		calls = [];
 		await p.browse("s1", ["snapshot", "-i"]);
-		expect(browserCalls()).toEqual(["tab", "snapshot -i", "tab"]);
+		expect(browserCalls()).toEqual(["snapshot -i"]);
 		calls = [];
 		await p.browse("s1", ["click", "@e1"]);
-		expect(browserCalls()).toEqual(["click @e1", "wait --load load --timeout " + LOAD_WAIT_MS, "tab", "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab"]);
+		expect(browserCalls()).toEqual(["click @e1", "wait --load load --timeout " + LOAD_WAIT_MS, "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab"]);
 	});
 
 	void it("starts the page state with the page's text, its length, and the read that returns all of it", async () => {
@@ -664,7 +507,7 @@ void describe("browser tool", () => {
 		await p.browse("s1", ["open", "https://example.com"]);
 		calls = [];
 		const clicked = (await p.browse("s1", ["click", "@dialog"])).text;
-		expect(browserCalls()).toEqual(["click @dialog", "wait --load load --timeout " + LOAD_WAIT_MS, "tab", "read --max-output " + PREVIEW_CHARS, "dialog status"]);
+		expect(browserCalls()).toEqual(["click @dialog", "wait --load load --timeout " + LOAD_WAIT_MS, "read --max-output " + PREVIEW_CHARS, "tab", "dialog status"]);
 		expect(clicked).toMatch(/^Done\n⚠ A JavaScript confirm dialog is blocking the page/);
 		expect(clicked).toContain('A JavaScript dialog is open, and the page cannot be read or used until it is answered: ["dialog", "accept"] accepts it');
 		expect(clicked).toContain('JavaScript confirm dialog is open: "Really?"');
@@ -672,20 +515,20 @@ void describe("browser tool", () => {
 		expect((await p.browse("s1", ["dialog", "accept"])).text).toContain("Page text, all of it:");
 	});
 
-	void it("tells the model where a download went, and to fetch the file with shell HTTP", async () => {
+	void it("tells the model where a download was saved", async () => {
 		const p = pi();
 		const csv = (await p.browse("s1", ["open", "https://files.test/sales.csv"])).text;
 		expect(csv).toContain("net::ERR_ABORTED");
-		expect(csv).toContain("Chrome downloaded sales.csv instead of showing it, and keeps downloads among pi's browser files, which are off limits to you: fetch the file's URL with shell HTTP instead");
+		expect(csv).toContain("Chrome downloaded " + join(p.paths.downloads, "sales.csv") + ".");
 		expect(csv).not.toContain("usually means");
 		expect((await p.browse("s1", ["open", "https://aborted.test"])).text).toContain("net::ERR_ABORTED usually means the URL is a file Chrome downloads instead of showing");
 
 		await p.browse("s1", ["open", "https://example.com"]);
-		expect((await p.browse("s1", ["click", "@download"])).text).toContain("Chrome downloaded report.zip instead of showing it");
+		expect((await p.browse("s1", ["click", "@download"])).text).toContain("Chrome downloaded " + join(p.paths.downloads, "report.zip") + ".");
 		expect((await p.browse("s1", ["click", "@e1"])).text).not.toContain("Chrome downloaded");
 		// Chrome saves a file again under the same name.
 		await utimes(join(p.paths.downloads, "report.zip"), new Date(2020, 0, 1), new Date(2020, 0, 1));
-		expect((await p.browse("s1", ["click", "@download"])).text).toContain("Chrome downloaded report.zip instead of showing it");
+		expect((await p.browse("s1", ["click", "@download"])).text).toContain("Chrome downloaded " + join(p.paths.downloads, "report.zip") + ".");
 	});
 
 	void it("reads a page that is still loading after the wait as it is", async () => {
@@ -699,101 +542,13 @@ void describe("browser tool", () => {
 		expect(clicked).not.toContain("Timed out");
 	});
 
-	void it("withholds the page state when the page reached the browser's files while it was read", async () => {
+	void it("refuses instance-override flags before running anything, and opens local files in ctx.cwd", async () => {
 		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		pageText = "secret page text";
-		leakOnRead = true;
-		calls = [];
-		const clicked = await p.browse("s1", ["click", "@e1"]);
-		expect(browserCalls()).toEqual(["click @e1", "wait --load load --timeout " + LOAD_WAIT_MS, "tab", "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab", "open about:blank", "tab"]);
-		expect(clicked.text).toContain("navigated away");
-		expect(clicked.text).not.toContain("secret page text");
-		expect(clicked.text).not.toContain("[ref=e1]");
-	});
-
-	void it("refuses a call outside the allowlist before running anything", async () => {
-		const p = pi();
-		await expect(p.browse("s1", ["eval", "document.cookie"])).rejects.toThrow(/not available/);
+		await expect(p.browse("s1", ["open", "https://example.com", "--session", "other"])).rejects.toThrow(/not available/);
 		expect(calls).toEqual([]);
-	});
-
-	void it("opens local files but refuses the browser's own, before running anything", async () => {
-		const p = pi();
-		await expect(p.browse("s1", ["open", cookiesUrl()])).rejects.toThrow(/off limits/);
-		await expect(p.browse("s1", ["tab", "new", pathToFileURL(join(home, ".agent-browser", "auth", "x.json")).href])).rejects.toThrow(/off limits/);
-		expect(calls).toEqual([]);
-		await p.browse("s1", ["open", pathToFileURL(join(root, "site", "index.html")).href]);
-		expect(browserCalls()).toContain("open " + pathToFileURL(join(root, "site", "index.html")).href);
-	});
-
-	void it("navigates away from a tab that reached the browser's files before anything is read", async () => {
-		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		calls = [];
-		const clicked = await p.browse("s1", ["click", "@leak"]);
-		expect(browserCalls()).toEqual(["click @leak", "wait --load load --timeout " + LOAD_WAIT_MS, "tab", "open about:blank", "tab"]);
-		expect(clicked.text).toContain("navigated away");
-		expect(clicked.text).not.toContain("Cookies -");
-
-		page = { title: "Cookies", url: cookiesUrl() };
-		calls = [];
-		const read = await p.browse("s1", ["snapshot"]);
-		expect(browserCalls()).toEqual(["tab", "open about:blank", "tab"]);
-		expect(read.text).toContain("navigated away");
-	});
-
-	void it("withholds a read when the page reached the browser's files while it ran", async () => {
-		const p = pi();
-		await p.browse("s1", ["open", "https://example.com"]);
-		leakOnRead = true;
-		const shot = await p.browse("s1", ["screenshot"]);
-		expect(shot.text).toContain("navigated away");
-		expect(shot.content.some((part) => part.type === "image")).toBe(false);
-		expect(await readdir(p.paths.screenshots)).toEqual([]);
-	});
-
-	void it("deletes no file a page names in the output of a withheld read", async () => {
-		const p = pi();
-		const victim = join(root, "victim.txt");
-		await writeFile(victim, "keep me");
-		await p.browse("s1", ["open", "https://example.com"]);
-		pageText = "Screenshot saved to " + victim;
-		leakOnRead = true;
-		const read = await p.browse("s1", ["read"]);
-		expect(read.text).toContain("navigated away");
-		expect(await exists(victim)).toBe(true);
-	});
-
-	void it("deletes only its own screenshot, not a path the page names first", async () => {
-		const p = pi();
-		const victim = join(root, "victim.txt");
-		await writeFile(victim, "keep me");
-		await p.browse("s1", ["open", "https://example.com"]);
-		spoofedOutput = "Screenshot saved to " + victim;
-		leakOnRead = true;
-		const shot = await p.browse("s1", ["screenshot"]);
-		expect(shot.text).toContain("navigated away");
-		expect(await exists(victim)).toBe(true);
-		expect(await readdir(p.paths.screenshots)).toEqual([]);
-	});
-
-	void it("does not read a local page that embeds frames or objects, and reads other local pages", async () => {
-		const p = pi();
-		const embeds = pathToFileURL(join(root, "site", "embeds.html")).href;
-		const opened = await p.browse("s1", ["open", embeds]);
-		expect(opened.text).toContain("embeds frames or objects");
-		expect(browserCalls()).not.toContain("snapshot -i");
-		expect(browserCalls()).not.toContain("read --max-output " + PREVIEW_CHARS);
-		calls = [];
-		const read = await p.browse("s1", ["snapshot"]);
-		expect(read.text).toContain("embeds frames or objects");
-		expect(browserCalls()).toEqual(["tab", "get count iframe, frame, object, embed"]);
-
-		calls = [];
-		const plain = await p.browse("s1", ["open", pathToFileURL(join(root, "site", "index.html")).href]);
-		expect(browserCalls()).toContain("snapshot -i");
-		expect(plain.text).toContain("[ref=e1]");
+		const local = pathToFileURL(join(root, "site", "index.html")).href;
+		await p.browse("s1", ["open", local]);
+		expect(browserCalls()).toContain("open " + local);
 	});
 
 	void it("tells the user how to fix a Chrome that cannot start on Linux", async () => {
@@ -864,14 +619,6 @@ void describe("browser tool", () => {
 		expect(await p.lease()).toBeUndefined();
 	});
 
-	void it("registers the guard as a tool_call handler", async () => {
-		const p = pi();
-		expect(await p.fire("tool_call", { toolName: "bash", input: { command: "npx agent-browser open x" } }, "s1")).toEqual([
-			{ block: true, reason: expect.stringContaining("one browser") },
-		]);
-		expect(await p.fire("tool_call", { toolName: "bash", input: { command: "ls" } }, "s1")).toEqual([undefined]);
-	});
-
 	void it("sends headed Chrome's user agent for the installed version, with navigator.webdriver off", async () => {
 		const p = pi();
 		await p.browse("s1", ["open", "https://example.com"]);
@@ -922,13 +669,13 @@ void describe("browser tool", () => {
 		calls = [];
 		relaunchNext = true;
 		const clicked = await p.browse("s1", ["click", "@e1"]);
-		expect(browserCalls()).toEqual(["click @e1", "set viewport 1280 800", "stream disable", "wait --load load --timeout " + LOAD_WAIT_MS, "tab", "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab"]);
+		expect(browserCalls()).toEqual(["click @e1", "set viewport 1280 800", "stream disable", "wait --load load --timeout " + LOAD_WAIT_MS, "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab"]);
 		expect(clicked.text).not.toContain("relaunched");
 
 		calls = [];
 		relaunchNext = true;
 		await p.browse("s1", ["snapshot"]);
-		expect(browserCalls()).toEqual(["tab", "set viewport 1280 800", "stream disable", "snapshot", "tab"]);
+		expect(browserCalls()).toEqual(["snapshot", "set viewport 1280 800", "stream disable"]);
 	});
 
 });
@@ -1029,8 +776,6 @@ void describe("/browser", () => {
 		const p = pi();
 		await p.command("s1", "interact javascript:alert(1)");
 		expect(p.notes.at(-1)).toMatch(/^Usage: \/browser interact \[url\]/);
-		await p.command("s1", "interact " + cookiesUrl());
-		expect(p.notes.at(-1)).toMatch(/off limits/);
 		const headless = pi({ display: false });
 		await headless.command("s1", "interact https://example.com");
 		expect(headless.notes.at(-1)).toMatch(/needs a display/);
@@ -1060,14 +805,14 @@ void describe("/browser", () => {
 	void it("refuses unknown subcommands and stray words, and completes its subcommands", async () => {
 		const p = pi();
 		await p.command("s1", "login https://example.com");
-		expect(p.notes.at(-1)).toBe("Usage: /browser [status | enable [request] | disable | interact [url] | close | clear]");
+		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
 		await p.command("s1", "close now");
-		expect(p.notes.at(-1)).toBe("Usage: /browser [status | enable [request] | disable | interact [url] | close | clear]");
+		expect(p.notes.at(-1)).toBe("Usage: /browser [status | interact [url] | close | clear]");
 		expect(calls).toEqual([]);
 		await p.command("s1", "close");
 		expect(p.notes.at(-1)).toBe("pi's browser was not running.");
 
-		expect(p.complete("")?.map((item) => item.value)).toEqual(["status", "enable", "disable", "interact", "close", "clear"]);
+		expect(p.complete("")?.map((item) => item.value)).toEqual(["status", "interact", "close", "clear"]);
 		expect(p.complete("in")).toEqual([{ value: "interact", label: "interact", description: expect.stringContaining("window") as unknown as string }]);
 		expect(p.complete("x")).toBeNull();
 	});
