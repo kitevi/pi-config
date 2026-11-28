@@ -16,10 +16,9 @@
  * browser, and the browser shuts itself down when idle.
  *
  * Bounded instance. The tool refuses flags that would override the session,
- * profile, or config, refuses script and internal URLs, loads only the config
- * file this extension writes (so no repository agent-browser.json applies), and
- * wraps page text in agent-browser's content boundaries. Every action returns
- * the start of the
+ * profile, or config, loads only the config file this extension writes (so no
+ * repository agent-browser.json applies), and wraps page text in
+ * agent-browser's content boundaries. Every action returns the start of the
  * page's text with its length, the open tabs, and a fresh interactive snapshot,
  * so the model sees that a page has text and how to read all of it, and never
  * acts on stale refs.
@@ -37,7 +36,7 @@
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { Type } from "typebox";
@@ -82,16 +81,13 @@ const CHROME_FOR_TESTING: Readonly<Record<string, readonly string[]>> = {
 
 /** Commands that only inspect or close the browser, so their result does not append a fresh page state. */
 const READ_ONLY = new Set([
-	"snapshot", "screenshot", "pdf", "read", "console", "errors", "diff", "get", "is", "cookies", "network", "close",
+	"snapshot", "screenshot", "pdf", "read", "console", "errors", "diff", "get", "is", "cookies", "storage", "network", "close",
 ]);
 
 /** Flags that would detach from pi's browser instance, profile, or config. */
 const BLOCKED_FLAGS = new Set([
 	"--session", "--profile", "--cdp", "--auto-connect", "--config", "--state", "--engine", "--provider", "--headed",
 ]);
-
-/** URL schemes that run script or open browser internals. */
-const BLOCKED_SCHEMES = /^(?:javascript|chrome|chrome-untrusted|chrome-extension|devtools|view-source|blob|filesystem):/i;
 
 const DESCRIPTION =
 	"Drives pi's own headless Chrome through agent-browser: one shared instance with a persistent profile, separate from the user's browser. " +
@@ -146,17 +142,9 @@ export function browserPaths(env: Readonly<Record<string, string | undefined>>, 
 	};
 }
 
-export type Validation =
-	| {
-			ok: true;
-			acts: boolean;
-			screenshot: boolean;
-			/** Operands of a command that loads a page. */
-			urls: string[];
-	  }
-	| { ok: false; error: string };
+export type Validation = { ok: true; acts: boolean; screenshot: boolean } | { ok: false; error: string };
 
-/** Checks a tool call's words against flags and URLs that would detach from pi's browser instance. */
+/** Checks a tool call's words against flags that would detach from pi's browser instance. */
 export function validateArgs(args: readonly string[]): Validation {
 	const [command, ...rest] = args;
 	if (!command) return { ok: false, error: 'args is empty: pass a command such as ["open", "https://example.com"].' };
@@ -169,14 +157,12 @@ export function validateArgs(args: readonly string[]): Validation {
 	if (command === "connect") {
 		return { ok: false, error: "connect is not available: pi's browser manages its own Chrome instance." };
 	}
-	const operands: string[] = [];
+	let first: string | undefined;
 	let positional = false;
 	for (const arg of rest) {
-		if (positional) {
-			operands.push(arg);
-		} else if (arg === "--") {
+		if (!positional && arg === "--") {
 			positional = true;
-		} else if (arg.length > 1 && arg.startsWith("-") && !/^-\d/.test(arg)) {
+		} else if (!positional && arg.length > 1 && arg.startsWith("-") && !/^-\d/.test(arg)) {
 			const flag = arg.split("=")[0] ?? arg;
 			if (flag === "--help" || flag === "-h") {
 				return { ok: false, error: 'Print how to use pi\'s browser with text(await describeTool("browser")).' };
@@ -185,15 +171,8 @@ export function validateArgs(args: readonly string[]): Validation {
 				return { ok: false, error: flag + " is not available: pi's browser manages its own session, profile, and config." };
 			}
 		} else {
-			operands.push(arg);
+			first ??= arg;
 		}
-	}
-	const [first, second] = operands;
-	const loads =
-		command === "open" || command === "goto" || command === "navigate" || command === "read" || (command === "tab" && first === "new");
-	const blocked = loads ? operands.find((operand) => BLOCKED_SCHEMES.test(operand.trim())) : undefined;
-	if (blocked !== undefined) {
-		return { ok: false, error: "pi's browser does not open " + (blocked.trim().split(":")[0] ?? "").toLowerCase() + ": URLs." };
 	}
 	const acts =
 		command === "tab"
@@ -202,12 +181,10 @@ export function validateArgs(args: readonly string[]): Validation {
 				? first !== "status"
 				: command === "auth"
 					? first === "login"
-					: command === "storage"
-						? first === "set" || first === "clear" || second === "set" || second === "clear"
-						: command === "state"
-							? first === "load"
-							: !READ_ONLY.has(command);
-	return { ok: true, acts, screenshot: command === "screenshot", urls: loads ? operands : [] };
+					: command === "state"
+						? first === "load"
+						: !READ_ONLY.has(command);
+	return { ok: true, acts, screenshot: command === "screenshot" };
 }
 
 export interface Lease {
@@ -215,7 +192,6 @@ export interface Lease {
 	session: string;
 	/** Process ID of the pi that holds it. */
 	pid: number;
-	since: number;
 	lastUsed: number;
 	/** The user has the browser open in a window (/browser interact). */
 	interacting?: boolean;
@@ -256,16 +232,10 @@ export function refusal(holder: Lease, now: number): string {
 	);
 }
 
-/** Environment variables agent-browser and Chrome inherit; the rest, such as API keys, stay with pi. */
-const PASSED_ENV =
-	/^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TMP|TEMP|LANG|LANGUAGE|LC_[A-Z_]+|TZ|TERM|DISPLAY|WAYLAND_DISPLAY|XDG_[A-Z_]+|DBUS_SESSION_BUS_ADDRESS|(?:HTTPS?|ALL|NO)_PROXY|(?:https?|all|no)_proxy|SSL_CERT_(?:FILE|DIR)|SYSTEMROOT|SystemRoot|WINDIR|APPDATA|LOCALAPPDATA|USERPROFILE)$/;
-/** What npm and the Node version managers read besides the system variables. */
-const INSTALL_ENV = /^(?:npm_config_|NPM_CONFIG_|NODE_|MISE_|ASDF_|NVM_|VOLTA_|FNM_|COREPACK_)/;
-
-function systemEnv(base: Readonly<Record<string, string | undefined>>, extra?: RegExp): Record<string, string> {
+function cleanEnv(base: Readonly<Record<string, string | undefined>>): Record<string, string> {
 	const env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(base)) {
-		if (value !== undefined && (PASSED_ENV.test(key) || (extra?.test(key) ?? false))) env[key] = value;
+		if (value !== undefined) env[key] = value;
 	}
 	return env;
 }
@@ -276,11 +246,14 @@ export function agentBrowserEnv(
 	headed: boolean,
 	switches: readonly string[],
 ): Record<string, string> {
-	const env = systemEnv(base);
-	// The one agent-browser setting the user can give pi: a system Chrome, for Linux hosts
-	// where the downloaded one cannot start (docs/browser.md, "Platforms").
-	const executable = base["AGENT_BROWSER_EXECUTABLE_PATH"];
-	if (executable) env["AGENT_BROWSER_EXECUTABLE_PATH"] = executable;
+	const env: Record<string, string> = {};
+	for (const [key, value] of Object.entries(base)) {
+		// Ambient AGENT_BROWSER_* variables stay out so they cannot detach pi's instance;
+		// AGENT_BROWSER_EXECUTABLE_PATH is kept for Linux hosts that need a system Chrome.
+		if (value !== undefined && (!key.startsWith("AGENT_BROWSER_") || key === "AGENT_BROWSER_EXECUTABLE_PATH")) {
+			env[key] = value;
+		}
+	}
 	env["AGENT_BROWSER_CONFIG"] = paths.config;
 	env["AGENT_BROWSER_SESSION"] = SESSION;
 	env["AGENT_BROWSER_SOCKET_DIR"] = paths.agentBrowserHome;
@@ -391,7 +364,7 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 		return switches.value;
 	};
 	const switchesFor = async (chrome: string): Promise<string[]> => {
-		const version = await deps.run(chrome, ["--version"], { env: systemEnv(deps.env), timeout: CHECK_TIMEOUT_MS });
+		const version = await deps.run(chrome, ["--version"], { env: cleanEnv(deps.env), timeout: CHECK_TIMEOUT_MS });
 		const major = version.code === 0 ? /\b(\d+)\.\d+\.\d+\.\d+\b/.exec(version.stdout)?.[1] : undefined;
 		const agent = major === undefined ? undefined : chromeUserAgent(deps.platform, Number(major));
 		return agent === undefined ? [NO_WEBDRIVER] : ["--user-agent=" + agent, NO_WEBDRIVER];
@@ -404,35 +377,29 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 			...(signal ? { signal } : {}),
 		});
 	const running = (): Promise<boolean> => exists(join(paths.agentBrowserHome, SESSION + ".sock"));
-	/**
-	 * Launches the browser at about:blank and turns off agent-browser's input stream. Headless, it gets
-	 * pi's viewport; a window keeps its own size, so the page follows the user's resizing.
-	 */
-	const settle = async (bin: string, signal?: AbortSignal, headed = false, cwd = paths.data): Promise<void> => {
-		if (!headed) await browse(bin, ["set", "viewport", ...VIEWPORT], signal, false, cwd);
-		await browse(bin, ["stream", "disable"], signal, headed, cwd);
+	const closeRunning = async (headed?: boolean): Promise<boolean> => {
+		const bin = await installed();
+		if (!bin || !(await running())) return false;
+		await browse(bin, ["close"], undefined, headed ?? (await readLease(paths.data))?.interacting === true);
+		return true;
 	};
 	const holds = (lease: Lease | undefined, me: Holder): boolean => lease?.session === me.session && lease.pid === me.pid;
 	/** Takes the lease for me, unless decideLease refuses; opening a window takes it unconditionally. */
-	const claim = (me: Holder, interacting = false): Promise<LeaseDecision> =>
-		updateLease<LeaseDecision>(paths.data, (current) => {
-			const decision: LeaseDecision = interacting ? { kind: "granted", takeover: false } : decideLease(current, me, deps.now(), deps.isAlive);
-			if (decision.kind === "refused") return { write: false, result: decision };
-			const since = holds(current, me) && current ? current.since : deps.now();
-			const lease: Lease = { session: me.session, pid: me.pid, since, lastUsed: deps.now(), ...(interacting ? { interacting: true } : {}) };
-			return { write: true, lease, result: decision };
+	const claim = async (me: Holder, interacting = false): Promise<LeaseDecision> => {
+		let decision: LeaseDecision = { kind: "granted", takeover: false };
+		await updateLease(paths.data, (current) => {
+			decision = interacting ? { kind: "granted", takeover: false } : decideLease(current, me, deps.now(), deps.isAlive);
+			return decision.kind === "refused"
+				? undefined
+				: { session: me.session, pid: me.pid, lastUsed: deps.now(), ...(interacting ? { interacting: true } : {}) };
 		});
+		return decision;
+	};
 	const touch = (me: Holder): Promise<void> =>
-		updateLease(paths.data, (current) =>
-			current && holds(current, me) && !current.interacting
-				? { write: true, lease: { ...current, lastUsed: deps.now() }, result: undefined }
-				: { write: false, result: undefined },
-		);
+		updateLease(paths.data, (current) => (current && holds(current, me) && !current.interacting ? { ...current, lastUsed: deps.now() } : undefined));
 	/** Frees the lease: mine only, or whoever holds it when me is omitted. */
 	const release = (me?: Holder): Promise<void> =>
-		updateLease(paths.data, (current) =>
-			current && (!me || holds(current, me)) ? { write: true, lease: undefined, result: undefined } : { write: false, result: undefined },
-		);
+		updateLease(paths.data, (current) => (current && (!me || holds(current, me)) ? null : undefined));
 
 	pi.registerTool({
 		name: "browser",
@@ -453,7 +420,7 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 			if (!check.ok) throw new Error(check.error);
 			const me: Holder = { session: ctx.sessionManager.getSessionId(), pid: deps.pid };
 			// Refuse before installing anything when another session holds the browser.
-			const early = decideLease((await readLeaseState(paths.data)).lease, me, deps.now(), deps.isAlive);
+			const early = decideLease(await readLease(paths.data), me, deps.now(), deps.isAlive);
 			if (early.kind === "refused") throw new Error(refusal(early.holder, deps.now()));
 
 			let bin: string;
@@ -467,11 +434,11 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 			const decision = await claim(me);
 			if (decision.kind === "refused") throw new Error(refusal(decision.holder, deps.now()));
 			if (decision.takeover) await browse(bin, ["close"], signal, false, ctx.cwd);
-			if (params.args[0] !== "close" && !(await running())) await settle(bin, signal, false, ctx.cwd);
-			// agent-browser also relaunches Chrome when its switches change, as after an update: set it up again then.
+			if (params.args[0] !== "close" && !(await running())) await browse(bin, ["set", "viewport", ...VIEWPORT], signal, false, ctx.cwd);
+			// agent-browser also relaunches Chrome when its switches change, as after an update: set the viewport again then.
 			const page = async (args: readonly string[]): Promise<RunResult> => {
 				const result = await browse(bin, args, signal, false, ctx.cwd);
-				if (launched(result)) await settle(bin, signal, false, ctx.cwd);
+				if (launched(result)) await browse(bin, ["set", "viewport", ...VIEWPORT], signal, false, ctx.cwd);
 				return result;
 			};
 
@@ -480,7 +447,7 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 			const result = await page(params.args);
 			const hint = launchHint(result, bin);
 			const parts = hint ? [describe(result), hint] : [describe(result)];
-			const aborted = result.code !== 0 && check.urls.length > 0 && /net::ERR_ABORTED/.test(result.stdout + "\n" + result.stderr);
+			const aborted = result.code !== 0 && /net::ERR_ABORTED/.test(result.stdout + "\n" + result.stderr);
 			const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
 			if (check.screenshot && result.code === 0) {
 				const raw = /Screenshot saved to (.+?)\s*$/m.exec(result.stdout)?.[1];
@@ -508,10 +475,9 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 	pi.on("session_shutdown", async (event, ctx) => {
 		if (event.reason === "reload") return;
 		const me: Holder = { session: ctx.sessionManager.getSessionId(), pid: deps.pid };
-		const lease = (await readLeaseState(paths.data)).lease;
+		const lease = await readLease(paths.data);
 		if (!holds(lease, me)) return;
-		const bin = await installed();
-		if (event.reason === "quit" && bin && (await running())) await browse(bin, ["close"], undefined, lease?.interacting === true);
+		if (event.reason === "quit") await closeRunning(lease?.interacting === true);
 		await release(me);
 	});
 
@@ -531,12 +497,7 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 			} else if (sub === "status") {
 				ctx.ui.notify(await status(me), "info");
 			} else if (sub === "close") {
-				const bin = await installed();
-				let closed = false;
-				if (bin && (await running())) {
-					await browse(bin, ["close"], undefined, await windowed());
-					closed = true;
-				}
+				const closed = await closeRunning();
 				await release();
 				ctx.ui.notify(closed ? "pi's browser is closed. Logins stay in its profile; /browser clear deletes them." : "pi's browser was not running.", "info");
 			} else if (sub === "clear") {
@@ -549,8 +510,7 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 					"This closes it and deletes everything it stores about you: the profile (cookies, logins, history, cache), screenshots, and passwords saved with auth save. agent-browser and Chrome for Testing stay installed.",
 				);
 				if (!confirmed) return;
-				const bin = await installed();
-				if (bin && (await running())) await browse(bin, ["close"], undefined, await windowed());
+				await closeRunning();
 				await clear(paths);
 				ctx.ui.notify("pi's browser is cleared: profile, screenshots, and saved passwords are deleted.", "info");
 			} else {
@@ -558,11 +518,6 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 			}
 		},
 	});
-
-	/** Whether the browser runs in a window: every call to it then carries the window's settings. */
-	async function windowed(): Promise<boolean> {
-		return (await readLeaseState(paths.data)).lease?.interacting === true;
-	}
 
 	/** The page the browser is on, when a window can reopen it. */
 	async function currentPage(bin: string, headed: boolean): Promise<string | undefined> {
@@ -581,7 +536,7 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 			ctx.ui.notify("/browser interact needs a display, and pi has neither DISPLAY nor WAYLAND_DISPLAY: run pi in a desktop session.", "error");
 			return;
 		}
-		const current = (await readLeaseState(paths.data)).lease;
+		const current = await readLease(paths.data);
 		const present = await installed();
 		if (current?.interacting && holds(current, me) && present && (await running())) {
 			// Already open in this session's window: go there instead of relaunching.
@@ -623,7 +578,6 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 			target ??= await currentPage(bin, headed);
 			await browse(bin, ["close"], undefined, headed);
 		}
-		await settle(bin, undefined, true);
 		const page = target ?? "about:blank";
 		const opened = await browse(bin, ["open", page], undefined, true);
 		if (opened.code !== 0) {
@@ -643,7 +597,7 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): void {
 	async function status(me: Holder): Promise<string> {
 		const bin = await installed();
 		if (!bin) return "pi's browser is not installed yet: the first browser tool call installs it.";
-		const lease = (await readLeaseState(paths.data)).lease;
+		const lease = await readLease(paths.data);
 		const inWindow = lease?.interacting === true;
 		const isRunning = await running();
 		const lines = ["pi's browser: " + (!isRunning ? "not running." : inWindow ? "open in a window." : "running headless.")];
@@ -827,7 +781,7 @@ async function pruneScreenshots(dir: string): Promise<void> {
 
 async function prepareFiles(paths: BrowserPaths): Promise<void> {
 	await Promise.all([paths.profile, paths.screenshots, paths.downloads].map((dir) => mkdir(dir, { recursive: true })));
-	await writeIfChanged(paths.config, "{}\n");
+	await writeFile(paths.config, "{}\n");
 }
 
 /** Deletes what the browser stores about the user; leaves agent-browser and Chrome for Testing installed. */
@@ -845,39 +799,35 @@ async function clear(paths: BrowserPaths): Promise<void> {
 
 const GENERATION = /^lease-(\d+)\.json$/;
 
-export interface LeaseState {
-	/** Number of the newest lease file, lease-<generation>.json; 0 when there is none. */
-	generation: number;
-	lease: Lease | undefined;
-}
-
-/** The newest lease generation in dir. */
-export async function readLeaseState(dir: string): Promise<LeaseState> {
+async function leaseState(dir: string): Promise<{ generation: number; lease: Lease | undefined }> {
 	let generation = 0;
 	for (const name of await readdir(dir).catch((): string[] => [])) {
 		const number = Number(GENERATION.exec(name)?.[1] ?? 0);
 		if (number > generation) generation = number;
 	}
-	return { generation, lease: generation > 0 ? await readLease(join(dir, "lease-" + generation + ".json")) : undefined };
+	return { generation, lease: generation > 0 ? await parseLease(join(dir, "lease-" + generation + ".json")) : undefined };
 }
 
-type LeaseChange<T> = { write: false; result: T } | { write: true; lease: Lease | undefined; result: T };
+/** The current lease in dir, if any. */
+export async function readLease(dir: string): Promise<Lease | undefined> {
+	return (await leaseState(dir)).lease;
+}
 
 /**
- * Changes the lease as a compare-and-swap. Each change writes the next
- * generation with link(), which fails when another process wrote that generation
- * first; the change is then decided again from the newer lease. No lock exists
- * that a dying process could leave behind.
+ * Changes the lease as a compare-and-swap. Returning undefined leaves the lease
+ * as is; returning null frees it. Each change writes the next generation with
+ * link(), which fails when another process wrote that generation first; the
+ * change is then decided again from the newer lease.
  */
-async function updateLease<T>(dir: string, change: (current: Lease | undefined) => LeaseChange<T>): Promise<T> {
+async function updateLease(dir: string, change: (current: Lease | undefined) => Lease | null | undefined): Promise<void> {
 	await mkdir(dir, { recursive: true });
 	for (let attempt = 0; attempt < LEASE_ATTEMPTS; attempt += 1) {
-		const { generation, lease } = await readLeaseState(dir);
-		const outcome = change(lease);
-		if (!outcome.write) return outcome.result;
+		const { generation, lease } = await leaseState(dir);
+		const nextLease = change(lease);
+		if (nextLease === undefined) return;
 		const next = generation + 1;
 		const temporary = join(dir, ".lease-" + randomUUID() + ".tmp");
-		await writeFile(temporary, JSON.stringify(outcome.lease ?? { free: true }) + "\n", { mode: 0o600 });
+		await writeFile(temporary, JSON.stringify(nextLease ?? { free: true }) + "\n", { mode: 0o600 });
 		let won = true;
 		try {
 			await link(temporary, join(dir, "lease-" + next + ".json"));
@@ -892,27 +842,20 @@ async function updateLease<T>(dir: string, change: (current: Lease | undefined) 
 			const number = Number(GENERATION.exec(name)?.[1] ?? 0);
 			if (number > 0 && number < next - 1) await rm(join(dir, name), { force: true });
 		}
-		return outcome.result;
+		return;
 	}
 	throw new Error("pi's browser lease kept changing; try again.");
 }
 
-async function readLease(path: string): Promise<Lease | undefined> {
-	try {
-		const value: unknown = JSON.parse(await readFile(path, "utf8"));
-		if (typeof value !== "object" || value === null) return undefined;
-		const lease = value as Partial<Lease>;
-		if (typeof lease.session !== "string" || typeof lease.pid !== "number") return undefined;
-		return {
-			session: lease.session,
-			pid: lease.pid,
-			since: typeof lease.since === "number" ? lease.since : 0,
-			lastUsed: typeof lease.lastUsed === "number" ? lease.lastUsed : 0,
-			...(lease.interacting === true ? { interacting: true } : {}),
-		};
-	} catch {
-		return undefined;
-	}
+async function parseLease(path: string): Promise<Lease | undefined> {
+	const lease = (await readJson(path)) as Partial<Lease> | undefined;
+	if (typeof lease?.session !== "string" || typeof lease.pid !== "number") return undefined;
+	return {
+		session: lease.session,
+		pid: lease.pid,
+		lastUsed: typeof lease.lastUsed === "number" ? lease.lastUsed : 0,
+		...(lease.interacting === true ? { interacting: true } : {}),
+	};
 }
 
 function binaryPath(paths: BrowserPaths): string {
@@ -920,13 +863,8 @@ function binaryPath(paths: BrowserPaths): string {
 }
 
 async function installedVersion(paths: BrowserPaths): Promise<string | undefined> {
-	try {
-		const manifest: unknown = JSON.parse(await readFile(join(paths.cache, "node_modules", "agent-browser", "package.json"), "utf8"));
-		const version = typeof manifest === "object" && manifest !== null ? (manifest as { version?: unknown }).version : undefined;
-		return typeof version === "string" ? version : undefined;
-	} catch {
-		return undefined;
-	}
+	const manifest = (await readJson(join(paths.cache, "node_modules", "agent-browser", "package.json"))) as { version?: unknown } | undefined;
+	return typeof manifest?.version === "string" ? manifest.version : undefined;
 }
 
 /**
@@ -943,19 +881,22 @@ async function locateAgentBrowser(
 	if (override) return override;
 	const bin = binaryPath(paths);
 	const current = (await exists(bin)) ? await installedVersion(paths) : undefined;
-	const checked = Number(await readText(paths.checkedAt));
+	const checked = Number(await readFile(paths.checkedAt, "utf8").catch(() => ""));
 	const age = deps.now() - checked;
 	if (current && Number.isFinite(age) && age >= 0 && age < UPDATE_INTERVAL_MS) return bin;
 
-	// npm and the Chrome download get the system, npm, and Node version-manager variables, not pi's API keys.
-	const env = systemEnv(deps.env, INSTALL_ENV);
+	const env = cleanEnv(deps.env);
 	const options = (timeout: number): RunOptions => ({ env, cwd: deps.home, timeout, ...(signal ? { signal } : {}) });
+	const finish = async (): Promise<string> => {
+		await mkdir(paths.cache, { recursive: true });
+		await writeFile(paths.checkedAt, String(deps.now()) + "\n");
+		return bin;
+	};
 	const view = await deps.run("npm", ["view", "agent-browser", "version"], options(CHECK_TIMEOUT_MS));
 	const latest = view.code === 0 ? view.stdout.trim().split(/\s+/).pop() : undefined;
 	if (!latest || !/^\d+\.\d+\.\d+/.test(latest)) {
 		if (!current) throw new Error("npm could not look up agent-browser: " + (view.stderr || view.stdout).trim().slice(-500));
-		await recordCheck(paths, deps.now());
-		return bin;
+		return finish();
 	}
 	if (latest !== current) {
 		notify("Installing agent-browser " + latest + " for pi's browser...");
@@ -967,21 +908,13 @@ async function locateAgentBrowser(
 		);
 		if (install.code !== 0 || !(await exists(bin))) {
 			if (!current) throw new Error("npm could not install agent-browser: " + (install.stderr || install.stdout).trim().slice(-500));
-			await recordCheck(paths, deps.now());
-			return bin;
+			return finish();
 		}
 		notify("Downloading Chrome for Testing for pi's browser (about 190 MB, first time only)...");
 		const chrome = await deps.run(bin, ["install"], options(INSTALL_TIMEOUT_MS));
 		if (chrome.code !== 0) throw new Error("agent-browser could not install Chrome: " + (chrome.stderr || chrome.stdout).trim().slice(-500));
 	}
-	await recordCheck(paths, deps.now());
-	return bin;
-}
-
-/** Records when npm was last asked, so the next check waits a day, also after a failed one. */
-async function recordCheck(paths: BrowserPaths, now: number): Promise<void> {
-	await mkdir(paths.cache, { recursive: true });
-	await writeAtomically(paths.checkedAt, String(now) + "\n");
+	return finish();
 }
 
 function runProcess(command: string, args: readonly string[], options: RunOptions): Promise<RunResult> {
@@ -1014,19 +947,13 @@ function processAlive(pid: number): boolean {
 	}
 }
 
-async function writeIfChanged(path: string, text: string): Promise<void> {
-	if ((await readText(path)) !== text) await writeAtomically(path, text);
-}
-
-/** Writes through a uniquely named temporary file, so concurrent writes never share one. */
-async function writeAtomically(path: string, text: string): Promise<void> {
-	const temporary = path + "." + randomUUID() + ".tmp";
-	await writeFile(temporary, text, { mode: 0o600 });
-	await rename(temporary, path);
-}
-
-function readText(path: string): Promise<string | undefined> {
-	return readFile(path, "utf8").catch(() => undefined);
+async function readJson(path: string): Promise<Record<string, unknown> | undefined> {
+	try {
+		const value: unknown = JSON.parse(await readFile(path, "utf8"));
+		return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 function exists(path: string): Promise<boolean> {

@@ -19,7 +19,7 @@ import {
 	decideLease,
 	pagePreview,
 	readCommand,
-	readLeaseState,
+	readLease,
 	register,
 	validateArgs,
 } from "../extensions/browser.ts";
@@ -139,8 +139,6 @@ function fakeAgentBrowser(): BrowserDeps["run"] {
 				return ok("Browser closed");
 			case "set":
 				return ok("Done", await launch());
-			case "stream":
-				return ok("Streaming disabled");
 			case "wait":
 				if (loadTimesOut && rest[0] === "--load") return { code: 1, stdout: "", stderr: "✗ Timed out after " + rest[3] + "ms waiting for load state 'load'" };
 				return ok("Done");
@@ -266,7 +264,7 @@ function pi(options: { pid?: number; override?: boolean; chromeOverride?: boolea
 	return {
 		paths,
 		notes,
-		lease: async (): Promise<Lease | undefined> => (await readLeaseState(paths.data)).lease,
+		lease: (): Promise<Lease | undefined> => readLease(paths.data),
 		answer: (value: boolean) => {
 			confirmAnswer = value;
 		},
@@ -309,7 +307,7 @@ void describe("validateArgs", () => {
 			[["network", "requests"], false],
 			[["cookies"], false],
 			[["storage", "local"], false],
-			[["storage", "local", "set", "k", "v"], true],
+			[["storage", "local", "set", "k", "v"], false],
 			[["tab"], false],
 			[["tab", "new", "https://example.com"], true],
 			[["auth", "list"], false],
@@ -321,10 +319,9 @@ void describe("validateArgs", () => {
 		for (const [args, acts] of accepted) {
 			expect(validateArgs(args), args.join(" ")).toMatchObject({ ok: true, acts, screenshot: args[0] === "screenshot" });
 		}
-		expect(validateArgs(["open", "file:///tmp/x.html"])).toMatchObject({ urls: ["file:///tmp/x.html"] });
 	});
 
-	void it("refuses flags and URLs that would detach from pi's browser instance or run script URLs", () => {
+	void it("refuses flags that would detach from pi's browser instance", () => {
 		const refused = [
 			[],
 			["help"],
@@ -338,11 +335,6 @@ void describe("validateArgs", () => {
 			["open", "https://example.com", "--config", "other.json"],
 			["open", "https://example.com", "--auto-connect"],
 			["open", "https://example.com", "--headed"],
-			["open", "javascript:alert(1)"],
-			["open", "chrome://settings"],
-			["tab", "new", "javascript:alert(1)"],
-			["tab", "new", "--label", "x", "javascript:alert(1)"],
-			["open", "--", " javascript:alert(1)"],
 			["--cdp", "9222"],
 		];
 		for (const args of refused) expect(validateArgs(args).ok, args.join(" ")).toBe(false);
@@ -414,7 +406,7 @@ void describe("availability", () => {
 });
 
 void describe("decideLease", () => {
-	const lease = (overrides: Partial<Lease> = {}): Lease => ({ session: "s1", pid: 100, since: 0, lastUsed: 1_000, ...overrides });
+	const lease = (overrides: Partial<Lease> = {}): Lease => ({ session: "s1", pid: 100, lastUsed: 1_000, ...overrides });
 	const me = { session: "s2", pid: 200 };
 	const isAlive = (pid: number) => pid === 100 || pid === 200;
 
@@ -450,7 +442,6 @@ void describe("browser tool", () => {
 		const opened = await p.browse("s1", ["open", "https://example.com"]);
 		expect(browserCalls()).toEqual([
 			"set viewport 1280 800",
-			"stream disable",
 			"open https://example.com",
 			"wait --load load --timeout " + LOAD_WAIT_MS,
 			"read --max-output " + PREVIEW_CHARS,
@@ -472,7 +463,6 @@ void describe("browser tool", () => {
 		expect(env["AGENT_BROWSER_IDLE_TIMEOUT_MS"]).toBe(String(IDLE_TIMEOUT_MS));
 		expect(env["AGENT_BROWSER_EXECUTABLE_PATH"]).toBe("/usr/bin/google-chrome");
 		expect(env["AGENT_BROWSER_CDP"]).toBeUndefined();
-		expect(env["DEPLOY_API_KEY"]).toBeUndefined();
 		expect(env["PATH"]).toBe("/usr/bin");
 
 		expect(await readFile(p.paths.config, "utf8")).toBe("{}\n");
@@ -628,7 +618,6 @@ void describe("browser tool", () => {
 
 		const lookups = calls.filter((call) => call.args[0] === "--version");
 		expect(lookups.map((call) => call.command)).toEqual(["/usr/bin/google-chrome"]);
-		expect(lookups[0]?.env["DEPLOY_API_KEY"]).toBeUndefined();
 		expect(lookups[0]?.env["PATH"]).toBe("/usr/bin");
 		const switches = new Set(calls.filter((call) => call.args[0] !== "--version").map((call) => call.env["AGENT_BROWSER_ARGS"]));
 		expect(switches).toEqual(new Set(["--user-agent=" + LINUX_AGENT + "\n--disable-blink-features=AutomationControlled"]));
@@ -669,13 +658,13 @@ void describe("browser tool", () => {
 		calls = [];
 		relaunchNext = true;
 		const clicked = await p.browse("s1", ["click", "@e1"]);
-		expect(browserCalls()).toEqual(["click @e1", "set viewport 1280 800", "stream disable", "wait --load load --timeout " + LOAD_WAIT_MS, "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab"]);
+		expect(browserCalls()).toEqual(["click @e1", "set viewport 1280 800", "wait --load load --timeout " + LOAD_WAIT_MS, "read --max-output " + PREVIEW_CHARS, "snapshot -i", "tab"]);
 		expect(clicked.text).not.toContain("relaunched");
 
 		calls = [];
 		relaunchNext = true;
 		await p.browse("s1", ["snapshot"]);
-		expect(browserCalls()).toEqual(["snapshot", "set viewport 1280 800", "stream disable"]);
+		expect(browserCalls()).toEqual(["snapshot", "set viewport 1280 800"]);
 	});
 
 });
@@ -717,7 +706,7 @@ void describe("/browser", () => {
 		const p = pi();
 		await p.command("s1", "interact https://example.com/login");
 		const windowCalls = calls.filter((call) => call.env["AGENT_BROWSER_HEADED"] === "1");
-		expect(windowCalls.map((call) => call.args.join(" "))).toEqual(["stream disable", "open https://example.com/login"]);
+		expect(windowCalls.map((call) => call.args.join(" "))).toEqual(["open https://example.com/login"]);
 		for (const call of windowCalls) {
 			expect(call.env["AGENT_BROWSER_IDLE_TIMEOUT_MS"]).toBeUndefined();
 			expect(call.env["AGENT_BROWSER_NO_XVFB"]).toBe("1");
@@ -747,7 +736,7 @@ void describe("/browser", () => {
 		await p.browse("s1", ["open", "https://example.com"]);
 		calls = [];
 		await p.command("s1", "interact");
-		expect(browserCalls()).toEqual(["get url", "close", "stream disable", "open https://example.com"]);
+		expect(browserCalls()).toEqual(["get url", "close", "open https://example.com"]);
 		expect(calls.find((call) => call.args[0] === "get")?.env["AGENT_BROWSER_HEADED"]).toBe("0");
 
 		calls = [];
@@ -856,7 +845,6 @@ void describe("install", () => {
 		const chrome = calls.find((call) => call.command !== "npm");
 		expect(chrome?.args).toEqual(["install"]);
 		for (const call of calls.filter((call) => call.command === "npm" || call.args[0] === "install")) {
-			expect(call.env["DEPLOY_API_KEY"]).toBeUndefined();
 			expect(call.env["PATH"]).toBe("/usr/bin");
 			expect(call.env["npm_config_registry"]).toBe("https://registry.npmjs.org/");
 		}

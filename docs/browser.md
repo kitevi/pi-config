@@ -56,8 +56,7 @@ Keenable stays the default for reading because it returns clean text, with headi
 
 The tool takes one agent-browser command as words: `{ args: ["click", "@e3"] }`.
 
-- `validateArgs` refuses only what would detach from pi's single browser instance (`connect`, `--session`, `--profile`, `--cdp`, `--auto-connect`, `--config`, `--state`, `--engine`, `--provider`, `--headed`) and points `help` / `--help` / `-h` to `text(await describeTool("browser"))`. All other agent-browser commands and flags (such as `eval`, `wait --timeout`, `screenshot <path>`, `network`, `cookies`, `storage`, and `upload`) run in the session's working directory (`ctx.cwd`).
-- URLs with the schemes `javascript:`, `chrome:`, `chrome-untrusted:`, `chrome-extension:`, `devtools:`, `view-source:`, `blob:`, and `filesystem:` are refused on navigation commands. `file:` URLs work.
+- `validateArgs` refuses only what would detach from pi's single browser instance (`connect`, `--session`, `--profile`, `--cdp`, `--auto-connect`, `--config`, `--state`, `--engine`, `--provider`, `--headed`) and points `help` / `--help` / `-h` to `text(await describeTool("browser"))`. All other agent-browser commands and flags (such as `eval`, `wait --timeout`, `screenshot <path>`, `network`, `cookies`, `storage`, `upload`, and `file:` URLs) run in the session's working directory (`ctx.cwd`).
 - After open, back, forward, reload, a tab change, and every interaction, the result ends with the page's state, in this order:
   1. `wait --load load --timeout 5000`, because a click on a link returns before the next page loads, and that page would read as empty. A page still loading after 5 s is read as it is, and on a loaded page the wait returns at once.
   2. The first 1,000 characters of `read`, headed by the page text's length and the `read` that returns all of it, such as `["read", "--max-output", "400000"]` for 386,869 characters, or plain `["read"]` up to the 20,000-character default. agent-browser ends text it cut with `[truncated: showing 1000 of 386869 chars. Use --max-output to adjust]`; only that note at the very end counts, so a page cannot fake its length. An empty page reads "Page text: none."
@@ -77,14 +76,13 @@ agent-browser enforces the rest:
 
 - `AGENT_BROWSER_CONFIG` points at the extension's own empty config file. An explicit config replaces default discovery, so neither `~/.agent-browser/config.json` nor a repository's `agent-browser.json` applies.
 - `AGENT_BROWSER_CONTENT_BOUNDARIES` wraps page text in nonce markers, and the tool description tells the model to treat that text as data. `AGENT_BROWSER_MAX_OUTPUT` caps page text at 20,000 characters. A command can pass a larger `--max-output` to get a longer page whole, which the tool description suggests for searching the page in the script: boomkat.com's homepage holds 61,000 characters of text, and its "Album Of The Week" section starts after the first 21,000.
-- agent-browser and Chrome inherit only system variables such as `PATH`, `HOME`, the locale, and proxy settings. API keys and the `AGENT_BROWSER_*` variables in pi's environment stay behind, except `AGENT_BROWSER_EXECUTABLE_PATH` ([Platforms](#platforms)). npm and the Chrome download get the same system variables plus those of npm and the Node version managers (`npm_config_*`, `NODE_*`, `MISE_*`, and the like).
+- Ambient `AGENT_BROWSER_*` variables in pi's environment stay behind so they cannot override pi's instance settings, except `AGENT_BROWSER_EXECUTABLE_PATH` ([Platforms](#platforms)).
 
 ## After a launch
 
-Before the first command of a launch, the extension sets the viewport to 1280×800 and runs `stream disable`; a `/browser interact` window gets only `stream disable`, so the page follows the window's size:
+Before the first command of a headless launch (and after a relaunch), the extension sets the viewport to 1280×800; a `/browser interact` window keeps its own size so the page follows the window:
 
 - agent-browser's default headless viewport is 1280×577. At 1280×800 a screenshot costs DeepSeek V4.1 Flash about 580 input tokens, by its technical report's 14-pixel patches merged 3×3.
-- Every agent-browser session starts a WebSocket server on localhost that streams frames and accepts mouse and keyboard input. Nothing in pi uses it.
 
 ## How pages see it
 
@@ -99,10 +97,10 @@ Headless Chrome names itself in its user agent, and Chrome driven over DevTools 
 
 Every launch, headless or the `/browser interact` window, passes Chrome two switches in `AGENT_BROWSER_ARGS`, one per line:
 
-- `--user-agent` with the string headed Chrome sends: `Mozilla/5.0 (<platform>) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<major>.0.0.0 Safari/537.36`, with the platform of Chrome's reduced user agent, `Macintosh; Intel Mac OS X 10_15_7` on macOS and `X11; Linux x86_64` on Linux. `<major>` comes from `--version` of the Chrome agent-browser launches: `AGENT_BROWSER_EXECUTABLE_PATH`, else the Chrome for Testing in the `~/.agent-browser/browsers/chrome-*` directory whose name sorts last, as agent-browser picks it. `--version` runs once per Chrome binary, with the system variables only. A Chrome switch also reaches workers, which agent-browser's DevTools override, `AGENT_BROWSER_USER_AGENT`, leaves out. When the version cannot be read, Chrome keeps its own user agent, and `/browser status` says so.
+- `--user-agent` with the string headed Chrome sends: `Mozilla/5.0 (<platform>) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<major>.0.0.0 Safari/537.36`, with the platform of Chrome's reduced user agent, `Macintosh; Intel Mac OS X 10_15_7` on macOS and `X11; Linux x86_64` on Linux. `<major>` comes from `--version` of the Chrome agent-browser launches: `AGENT_BROWSER_EXECUTABLE_PATH`, else the Chrome for Testing in the `~/.agent-browser/browsers/chrome-*` directory whose name sorts last, as agent-browser picks it. `--version` runs once per Chrome binary. A Chrome switch also reaches workers, which agent-browser's DevTools override, `AGENT_BROWSER_USER_AGENT`, leaves out. When the version cannot be read, Chrome keeps its own user agent, and `/browser status` says so.
 - `--disable-blink-features=AutomationControlled`, which turns `navigator.webdriver` off.
 
-agent-browser relaunches a running browser when these switches change, as after a Chrome update, and reports `relaunched browser` on stderr. The extension then sets the viewport and the stream up again, as after a launch.
+agent-browser relaunches a running browser when these switches change, as after a Chrome update, and reports `relaunched browser` on stderr. The extension then sets the viewport up again, as after a launch.
 
 The same day, each setup in a fresh profile:
 
@@ -130,7 +128,7 @@ On Linux, agent-browser runs a headed Chrome on a private Xvfb display when no `
 | `…/pi-browser/screenshots` | The newest 30 screenshots | deletes |
 | `…/pi-browser/downloads` | Files Chrome downloaded instead of showing them | deletes |
 | `…/pi-browser/lease-<n>.json` | The lease, newest two generations | deletes |
-| `…/pi-browser/agent-browser.json` | Empty config, rewritten when it differs | keeps |
+| `…/pi-browser/agent-browser.json` | Empty config | keeps |
 | `~/.agent-browser/auth`, `~/.agent-browser/.encryption-key` | Passwords saved with `agent-browser auth save` | deletes |
 | `~/.agent-browser/pi.*` | Daemon socket and session settings | deletes |
 | `~/.agent-browser/browsers` | Chrome for Testing, about 380 MB | keeps |
