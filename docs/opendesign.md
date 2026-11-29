@@ -6,8 +6,8 @@ gateway ("AMR", backed by Vela) at `https://amr-link.open-design.ai/v1`.
 `$OPENDESIGN_API_KEY`, and `bootstrap.mjs` installs that file wholesale into
 `~/.pi/agent/models.json`.
 
-Every fact below was checked against the live endpoint with pi 1.3.0. Re-check
-before trusting a number: the gateway is the only authority on its own limits.
+Every fact below was checked against the live endpoint. Re-check before
+trusting a number: the gateway is the only authority on its own limits.
 
 ## Discover before you write
 

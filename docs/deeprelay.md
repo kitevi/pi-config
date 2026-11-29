@@ -76,11 +76,9 @@ Pi's `zai` catalog entry for `glm-5.4` uses `thinkingFormat: "zai"` and
 
 ## Cost
 
-Left out. The catalog lists 1 cent per million tokens for input, output and
-cached input, against 90 and 283 cents for GLM 5.3, which looks like a
-placeholder. The model is also `plan_covered` (`usage_factor_milli: 12000`,
-so it draws 12× against the plan quota), and plan-covered calls report
-`cost: 0`. A recorded rate would be wrong either way.
+Left out. The catalog's price looks like a placeholder, and the model is
+`plan_covered`, so plan-covered calls report `cost: 0`; a recorded rate would
+be wrong either way.
 
 ## Verify
 

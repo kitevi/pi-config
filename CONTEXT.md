@@ -88,29 +88,6 @@ into `~/.pi/agent/extensions/coralbricks.json` and sends
 - **API keys** for custom providers live outside this repo (Bitwarden). This repo
 manages *configuration*, not *credentials*.
 
-## Example dialogue
-
-> **Dev:** "I added a new extension to `extensions/`. Should I run `npm run setup`?"
->
-> **Domain expert:** "Yes — that's **reconciliation**. The bootstrap script will
-> symlink it into `~/.pi/agent/extensions/` and install the JSON **overlays**.
-> It's idempotent, so you can run it after any change."
->
-> **Dev:** "What about `settings.json` — doesn't pi write to that itself?"
->
-> **Domain expert:** "Yes, pi writes runtime state into that file. Reconciliation
-> replaces preferences with the repository version, so local preference changes
-> do not survive — declare them in the repo instead. The installation `deviceId`
-> and the changelog markers are runtime state and are preserved automatically,
-> never committed."
->
-> **Dev:** "And if I delete `~/.pi/agent/` entirely?"
->
-> **Domain expert:** "Run `npm run setup` and it'll reconstruct the whole thing.
-> API keys live in Bitwarden, not here — you'll need to re-add those manually.
-> But your **extensions**, **skills**, **reminders**, and config
-> **overlays** are all back exactly as declared."
-
 ## Flagged ambiguities
 
 - "Prompt" was historically used for both **Skill** definitions and the

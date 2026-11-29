@@ -45,22 +45,27 @@ Facts about Lightpanda below were checked against Lightpanda 1.0.6 on macOS (arm
 
 ## Verification
 
-On 2026-11-28, Lightpanda 1.0.6 through its MCP server:
+Checked on 2026-11-28 with Lightpanda 1.0.6 through its MCP server, and with
+`coralbricks/deepseek-v4.1-flash-fast` in fresh `pi -p` sessions in a directory
+without `AGENTS.md`:
 
-- Acting on pages: it read quotes.toscrape.com's JavaScript-rendered quotes; added two items to the React TodoMVC and ticked one; signed in to saucedemo.com's React shop and added an item to the cart; waited for the-internet.herokuapp.com's delayed text; listed Hacker News's links and clicked to its second page; filled in and submitted httpbin.org's order form, its time field included; and followed a link on a `localhost` page. Each action took a few milliseconds and each page load 0.2 to 2.3 s.
-- Of 28 public sites, 17 loaded fully, among them react.dev, nextjs.org, GitHub, vuejs.org, angular.dev, svelte.dev, BBC News, Linear, Notion, Discord, open.spotify.com, and boomkat.com behind Cloudflare. The failures are under [Limits](#limits); airbnb.com loaded partly, and Google's pages showed their consent wall.
-- Against Keenable and Context7: `search` returned Keenable's results; Keenable's `fetch_page_content` read the arXiv PDF and the Stack Overflow question Lightpanda could not, and returned BBC News's headlines without its menus; Context7 answered a React and a Tailwind question with the docs' own snippets in about 4 KB, where Lightpanda's search turned up blog posts and the docs pages opened with menus.
-- Shutdown: Lightpanda was gone within 51 ms of pi ending normally, by SIGTERM, by SIGHUP (a closed terminal), and by SIGKILL.
-- From a removed `~/.cache/pi-lightpanda`: a 12-second `pi -p` session installed 1.0.6 in the background, the next session had the browser from its start, and `pi mcp list` listed `browser` as connected with its 40 tools, four of them hidden.
-
-`coralbricks/deepseek-v4.1-flash-fast` ran these tasks in fresh `pi -p` sessions, in a directory without `AGENTS.md`:
-
-| Task | Result |
-|---|---|
-| The first three quotes on quotes.toscrape.com's JavaScript page | `goto`, then `markdown`; correct in 4 s |
-| Fill in and submit httpbin.org's order form | Every field right, 19:30 included, in 11 to 16 s; in one run it took four tries to read the echoed form with `extract`, whose `schema` is a JSON string, until `describeTool` showed it |
-| Follow example.com's only link and name the next page's heading | Opened the link's URL with `goto` and answered "Example Domains" in 4 to 5 s |
-| A screenshot of Hacker News and its layout | Showed the wireframe with `image()` and described the layout in 9 to 21 s; one run first called `screenshot` before `goto` and recovered from `FrameNotLoaded` |
-| The latest Node.js release | Read nodejs.org's release index with curl, without the browser |
-
-`pi -p --mode json` can end without its last events when they carry images, as one screenshot run's did; the session file (`--session-dir`) has them.
+- It read a JavaScript-rendered page, drove a React todo list and a React shop,
+  waited for delayed text, paged through Hacker News, filled in and submitted
+  httpbin.org's order form, and followed a link on a `localhost` page. Each
+  action took a few milliseconds and each page load 0.2 to 2.3 s.
+- Of 28 public sites, 17 loaded fully, among them react.dev, nextjs.org, GitHub,
+  vuejs.org, angular.dev, svelte.dev, BBC News, Linear, Notion, and Discord; the
+  failures are under [Limits](#limits).
+- Keenable's `fetch_page_content` read the arXiv PDF and the Stack Overflow
+  question Lightpanda could not, and Context7 answered a React and a Tailwind
+  question with the docs' own snippets, where Lightpanda's `search` turned up
+  blog posts.
+- The model completed each of five tasks — quotes, the httpbin form, following
+  example.com's link, a Hacker News screenshot, and the latest Node.js release —
+  the last with curl rather than the browser. It recovered from a
+  `FrameNotLoaded` after calling `screenshot` before `goto`.
+- Shutdown: Lightpanda was gone within 51 ms of pi ending normally, by SIGTERM,
+  by SIGHUP, and by SIGKILL.
+- From a removed `~/.cache/pi-lightpanda`: a 12-second `pi -p` session installed
+  1.0.6 in the background, the next session had the browser from its start, and
+  `pi mcp list` listed `browser` as connected with its 40 tools, four hidden.

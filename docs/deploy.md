@@ -5,9 +5,9 @@ Pi reaches Deploy through its OpenAI-compatible Chat Completions API at
 `deploy`, authenticated by `$DEPLOY_API_KEY`, and `bootstrap.mjs` installs that
 file wholesale into `~/.pi/agent/models.json`.
 
-Every fact below was checked against the live endpoint with pi 1.5.2 on
-2026-11-15. Re-check before trusting a number: Deploy's own docs disagree with
-each other and with the API, so treat the live endpoint as the only authority.
+Every fact below was checked against the live endpoint on 2026-11-15.
+Re-check before trusting a number: Deploy's own docs disagree with each other
+and with the API, so treat the live endpoint as the only authority.
 
 ## Discover before you write
 
@@ -38,13 +38,11 @@ Virginia-only (VA1) account.
 
 ## Context window: measure it
 
-The docs say "1 million tokens", and Deploy's harness snippets put
-`contextWindow: 1000000` next to output caps of `32768` (OpenCode, Kilo) and
-`16384` (Pi), which contradict each other. The gateway enforces something
-else: it rejects `prompt_tokens + max_completion_tokens > 1048576` with
-`400 "Please reduce the length of the messages or completion"`. With a
-35-token prompt, `max_completion_tokens: 1048541` returns 200 and `1048542`
-returns 400. Find the boundary by binary search:
+Deploy's docs say "1 million tokens" and its harness snippets disagree with
+each other; the gateway enforces `prompt_tokens + max_completion_tokens ≤
+1048576`, rejecting more with `400 "Please reduce the length of the messages or
+completion"`. So `contextWindow` is `1048576`. Confirm the boundary by binary
+search if the model changes:
 
 ```sh
 probe() { curl -s -o /dev/null -w '%{http_code}\n' \
@@ -56,16 +54,12 @@ probe 1048541   # 200
 probe 1048542   # 400
 ```
 
-So `contextWindow` is `1048576`. Pi clamps each request's `maxTokens` to the
-room left in `contextWindow` (`clampMaxTokensToContext` in pi-ai), so the
-total limit never surfaces as a 400 if `contextWindow` is right. If you
-overstate the window, long sessions start failing before `pi-vcc` compacts.
-
-The gateway has no separate output cap: any `max_completion_tokens` within the
-total returns 200. `maxTokens: 384000` is the checkpoint's native output limit,
-which pi's `deepseek` and `fireworks` catalogs also record. Do not copy the
-harness snippets' `16384` or `32768`: they would cut off long answers at
-`max` reasoning effort.
+Pi clamps each request's `maxTokens` to the room left in `contextWindow`
+(`clampMaxTokensToContext` in pi-ai), so the total limit never surfaces as a
+400 if `contextWindow` is right; overstate it and long sessions fail before
+`pi-vcc` compacts. The gateway has no separate output cap, so `maxTokens:
+384000` is the checkpoint's native output limit — not the snippets' `16384` or
+`32768`, which would cut off long answers at `max` reasoning effort.
 
 ## Reasoning
 
@@ -160,10 +154,8 @@ pi --provider deploy --model deepseek-ai/deepseek-v4.1-flash-1017 "Reply with ex
 
 ## When the provider is missing from `/model`
 
-As with `opendesign`, pi drops a provider whose credential doesn't resolve.
-Check `[ -n "$DEPLOY_API_KEY" ] && echo set` in the shell that launches pi. Pi
-reads its environment once at startup, so exporting the key later and
-reloading has no effect.
+The same diagnosis as in [`docs/opendesign.md`](opendesign.md#when-the-provider-is-missing-from-model),
+with `[ -n "$DEPLOY_API_KEY" ] && echo set` in the shell that launches pi.
 
 ## Adding or changing a model
 

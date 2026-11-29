@@ -78,23 +78,13 @@ it fails, gave the results above.
 
 ### Why the section reads as it does
 
-The section keeps the shape that the codebase-search skill was tuned to on
-2026-11-18, with the same model and one prompt per fresh session, while the
-skill was the default for every search of code. It names the first tool call
-because a small model skips a looser rule: when the section only named the
-question types and said to ask the graph before grep or find, the model started
-3 of 15 code searches in the Rust repository with the graph alone. Naming the
-first tool call raised that to 15 of 15, while none of 15 text lookups touched
-the graph, and all 6 searches in a repository that names its own tool used that
-tool.
-
-The first sentence points to the exception, and the exception names a
-repository's own cbm wrapper, because a repository can route code search through
-its own codebase-memory-mcp wrapper under a heading that is also called codebase
-search. In the Java repository the model never ran the skill's wrapper, but it
-read the skill's `SKILL.md` within its first two tool calls in 10 of 15
-sessions; with both changes it did so in 3 of 35, while code searches in the
-Rust repository still started with the graph in 34 of 35.
+The section keeps the shape the codebase-search skill was tuned to on
+2026-11-18, with the same model and one prompt per fresh session. It names the
+first tool call because a small model skips a looser rule: when it only named
+the question types, 3 of 15 code searches in the Rust repository started with
+the graph alone; naming the first tool call raised that to 15 of 15, and naming
+the repository's tool in both `APPEND_SYSTEM.md` and the tool description took
+the Java repository from 5 of 30 to 0 stray `code_search` first calls.
 
 ## Tool contract
 
