@@ -60,6 +60,30 @@
           }
         }
       ]
+    },
+    "deeprelay": {
+      "baseUrl": "https://api.deeprelay.ai/v1",
+      "api": "openai-completions",
+      "apiKey": "${DEEPRELAY_API_KEY}",
+      "models": [
+        {
+          "id": "deeprelay/glm-5.4",
+          "name": "GLM 5.4",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": "minimal",
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": "max"
+          },
+          "input": ["text", "image"],
+          "contextWindow": 1048576,
+          "maxTokens": 131072
+        }
+      ]
     }
   }
 }

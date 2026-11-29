@@ -46,6 +46,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 - `coralbricks.json` sends `X-Coral-Pricing: cache-optimized` by default; the provider's runtime `ctrl+alt+c` toggle is overwritten on the next reconciliation.
 - `opendesign` models (`models.json`) record the gateway's `context_budget` and `output_budget`, never a catalog's `context_limit` — see `docs/opendesign.md`.
 - `deploy` models (`models.json`) need `compat.supportsDeveloperRole: false` because the gateway silently ignores `developer` messages while reasoning, and they record the measured `prompt + completion` limit as `contextWindow` — see `docs/deploy.md`.
+- `deeprelay` models (`models.json`) record the catalog's `context_length` and `max_completion_tokens`, and map `thinkingLevelMap.off` to `null` because the gateway drops `reasoning_effort: "none"` — see `docs/deeprelay.md`.
 - `extensions/settle-compact.ts` compacts once the agent settles at 90% or more of the model window; `npm:@sting8k/pi-vcc` writes the summary without an LLM call (`pi-vcc-config.json`).
 - `extensions/code-search.ts` adds the `code_search` tool; it runs probe without an index and downloads it on first use, never during reconciliation — see `docs/code-search.md`.
 - `skills/codebase-search` is hidden from the model (`disable-model-invocation: true`): it runs codebase-memory-mcp through its POSIX sh wrapper `scripts/cbm` only after the user types `/skill:codebase-search`, and its graph then replaces `code_search` for that session — see `docs/codebase-search.md`.

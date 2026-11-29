@@ -251,6 +251,43 @@ void describe("bootstrap model config", () => {
 			await rm(home, { recursive: true, force: true });
 		}
 	});
+
+	void it("installs models.json declaring the deeprelay provider", async () => {
+		const home = await mkdtemp(join(tmpdir(), "pi-config-models-"));
+
+		try {
+			await runBootstrap(home);
+
+			const installed = JSON.parse(await readFile(join(home, ".pi", "agent", "models.json"), "utf8")) as {
+				providers?: Record<
+					string,
+					{
+						baseUrl?: string;
+						api?: string;
+						apiKey?: string;
+						models?: {
+							id?: string;
+							contextWindow?: number;
+							maxTokens?: number;
+							thinkingLevelMap?: { off?: string | null };
+						}[];
+					}
+				>;
+			};
+			const provider = installed.providers?.["deeprelay"];
+
+			assert.equal(provider?.baseUrl, "https://api.deeprelay.ai/v1");
+			assert.equal(provider?.api, "openai-completions");
+			assert.match(provider?.apiKey ?? "", /^\$\{DEEPRELAY_API_KEY\}$/);
+			const glm = provider?.models?.find((model) => model.id === "deeprelay/glm-5.4");
+
+			assert.equal(glm?.contextWindow, 1048576);
+			assert.equal(glm?.maxTokens, 131072);
+			assert.equal(glm?.thinkingLevelMap?.off, null);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
 });
 
 void describe("bootstrap managed writes", () => {
