@@ -49,7 +49,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 - `extensions/settle-compact.ts` compacts once the agent settles at 90% or more of the model window; `npm:@sting8k/pi-vcc` writes the summary without an LLM call (`pi-vcc-config.json`).
 - `extensions/code-search.ts` adds the `code_search` tool; it runs probe without an index and downloads it on first use, never during reconciliation — see `docs/code-search.md`.
 - `skills/codebase-search` is hidden from the model (`disable-model-invocation: true`): it runs codebase-memory-mcp through its POSIX sh wrapper `scripts/cbm` only after the user types `/skill:codebase-search`, and its graph then replaces `code_search` for that session — see `docs/codebase-search.md`.
-- `mcp.json` declares Lightpanda's own MCP server as `browser`, so codemode scripts call its tools as `mcp__browser__*` with Lightpanda's descriptions. `extensions/browser.ts` keeps `~/.cache/pi-lightpanda/lightpanda` installed and current: it checks for a newer release at most once a day when a session starts, never during reconciliation. The web section of `APPEND_SYSTEM.md` tells the model when to use it instead of Keenable — see `docs/browser.md`.
+- `extensions/lightpanda.ts` registers Lightpanda's own MCP server as `browser` once the binary is on disk, so codemode scripts call its tools as `mcp__browser__*` with Lightpanda's descriptions without a first-start `ENOENT`. It keeps `~/.cache/pi-lightpanda/lightpanda` installed and current by checking for a newer release at most once a day when a session starts, never during reconciliation. The web section of `APPEND_SYSTEM.md` tells the model when to use it instead of Keenable — see `docs/browser.md`.
 
 ## External references
 

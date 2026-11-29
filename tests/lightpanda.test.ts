@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { McpServerConfig } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type BrowserDeps, assetName, binaryPath, register } from "../extensions/browser.ts";
+import { type BrowserDeps, SERVER_NAME, assetName, binaryPath, register, serverConfig } from "../extensions/lightpanda.ts";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const LATEST_API = "https://api.github.com/repos/lightpanda-io/browser/releases/latest";
@@ -20,6 +21,7 @@ let digests: Map<string, string>;
 let latest: string;
 let offline: boolean;
 let requests: string[];
+let registrations: Array<[string, McpServerConfig]>;
 let now: number;
 
 const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
@@ -54,12 +56,15 @@ function publish(tag: string, digest?: string): void {
 }
 
 /** A pi process: loads the extension, then starts a session and waits for the extension's background work. */
-async function session(options: { platform?: string; arch?: string } = {}): Promise<Array<[string, string]>> {
+async function session(options: { platform?: string; arch?: string; onRegisteredAtStart?: (count: number) => void } = {}): Promise<Array<[string, string]>> {
 	const notices: Array<[string, string]> = [];
-	let onStart: ((event: unknown, ctx: unknown) => void) | undefined;
+	const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
 	const pi = {
 		on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
-			if (event === "session_start") onStart = handler;
+			handlers.set(event, handler);
+		},
+		registerMcpServer: (name: string, config: McpServerConfig) => {
+			registrations.push([name, config]);
 		},
 	};
 	const extension = register(pi as never, {
@@ -69,7 +74,9 @@ async function session(options: { platform?: string; arch?: string } = {}): Prom
 		home,
 		now: () => now,
 	});
-	onStart?.({ type: "session_start" }, { ui: { notify: (message: string, type: string) => notices.push([type, message]) } });
+	registrations = [];
+	handlers.get("session_start")?.({ type: "session_start" }, { ui: { notify: (message: string, type: string) => notices.push([type, message]) } });
+	options.onRegisteredAtStart?.(registrations.length);
 	await extension.settled();
 	return notices;
 }
@@ -80,9 +87,9 @@ const storeEntries = (): Promise<string[]> =>
 		(): string[] => [],
 	);
 
-void describe("browser", () => {
+void describe("lightpanda", () => {
 	beforeEach(async () => {
-		root = await mkdtemp(join(tmpdir(), "browser-"));
+		root = await mkdtemp(join(tmpdir(), "lightpanda-"));
 		home = join(root, "home");
 		store = join(home, ".cache", "pi-lightpanda");
 		builds = new Map();
@@ -90,6 +97,7 @@ void describe("browser", () => {
 		latest = "1.0.6";
 		offline = false;
 		requests = [];
+		registrations = [];
 		now = Date.UTC(2026, 10, 28);
 	});
 
@@ -106,24 +114,31 @@ void describe("browser", () => {
 		expect(assetName("linux", "ia32")).toBeUndefined();
 	});
 
-	void it("is the binary mcp.json runs as the browser server", async () => {
+	void it("defines the browser MCP server config and keeps mcp.json free of an override", async () => {
 		const config = JSON.parse(await readFile(join(repoRoot, "mcp.json"), "utf8")) as { mcpServers: Record<string, unknown> };
-		expect(config.mcpServers["browser"]).toEqual({
+		expect(config.mcpServers[SERVER_NAME]).toBeUndefined();
+		expect(serverConfig(binaryPath("~"))).toEqual({
 			description:
 				"pi's headless browser (Lightpanda): opens pages that need JavaScript, acts on them, and returns their text, links, and wireframe screenshots.",
-			command: binaryPath("~"),
+			command: "~/.cache/pi-lightpanda/lightpanda",
 			args: ["mcp"],
 			env: { LIGHTPANDA_DISABLE_TELEMETRY: "true", LIGHTPANDA_DISABLE_CORE_DUMP: "1" },
 			exposure: "codemode",
 			toolExposure: { search: "hidden", classify: "hidden", acceptCookies: "hidden", login: "hidden" },
 		});
-		expect(binaryPath("~")).toBe("~/.cache/pi-lightpanda/lightpanda");
 	});
 
-	void it("installs the latest release when the first session starts", async () => {
+	void it("installs the latest release on first start and registers the server only after the binary lands", async () => {
 		publish("1.0.6");
-		const notices = await session();
+		let registeredAtStart = -1;
+		const notices = await session({
+			onRegisteredAtStart: (count) => {
+				registeredAtStart = count;
+			},
+		});
 
+		expect(registeredAtStart).toBe(0);
+		expect(registrations).toEqual([[SERVER_NAME, serverConfig(binaryPath(home))]]);
 		expect(requests).toEqual([LATEST_API, assetUrl("1.0.6")]);
 		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.6"));
 		expect((await stat(binaryPath(home))).mode & 0o777).toBe(0o755);
@@ -131,23 +146,33 @@ void describe("browser", () => {
 		expect(await readFile(join(store, "checked-at"), "utf8")).toBe(`${now / 1000}\n`);
 		expect(notices).toEqual([
 			["info", "Installing Lightpanda 1.0.6 for pi's browser..."],
-			["info", "Lightpanda 1.0.6 is installed. pi's browser starts with the next session, or now with /mcp reconnect browser."],
+			["info", "Lightpanda 1.0.6 is installed; pi's browser is ready."],
 		]);
 		expect(await storeEntries()).toEqual(["checked-at", "lightpanda", "version"]);
 	});
 
-	void it("looks for a newer release at most once a day and installs it for the next session", async () => {
+	void it("registers the installed binary at session start, checks at most once a day, and updates for the next session", async () => {
 		publish("1.0.5");
 		await session();
 		requests = [];
 
 		now += DAY_MS - 1000;
-		expect(await session()).toEqual([]);
+		let registeredAtStart = 0;
+		expect(
+			await session({
+				onRegisteredAtStart: (count) => {
+					registeredAtStart = count;
+				},
+			}),
+		).toEqual([]);
+		expect(registeredAtStart).toBe(1);
+		expect(registrations).toEqual([[SERVER_NAME, serverConfig(binaryPath(home))]]);
 		expect(requests).toEqual([]);
 
 		now += 1000;
 		publish("1.0.6");
 		expect(await session()).toEqual([["info", "Lightpanda 1.0.6 is installed; pi's browser uses it from the next session."]]);
+		expect(registrations).toEqual([[SERVER_NAME, serverConfig(binaryPath(home))]]);
 		expect(requests).toEqual([LATEST_API, assetUrl("1.0.6")]);
 		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.6"));
 		expect(await readFile(join(store, "version"), "utf8")).toBe("1.0.6\n");
@@ -159,7 +184,7 @@ void describe("browser", () => {
 		expect(await readFile(join(store, "checked-at"), "utf8")).toBe(`${now / 1000}\n`);
 	});
 
-	void it("refuses a build that does not match its digest, and the next session tries again", async () => {
+	void it("refuses a build that does not match its digest, does not register the server, and tries again next session", async () => {
 		publish("1.0.6", `sha256:${"f".repeat(64)}`);
 		expect(await session()).toEqual([
 			["info", "Installing Lightpanda 1.0.6 for pi's browser..."],
@@ -168,10 +193,12 @@ void describe("browser", () => {
 				`pi's browser is unavailable: Lightpanda could not be installed (${assetUrl("1.0.6")} does not match its SHA-256 digest). The next session tries again.`,
 			],
 		]);
+		expect(registrations).toEqual([]);
 		expect(await storeEntries()).toEqual([]);
 
 		digests.clear();
 		await session();
+		expect(registrations).toEqual([[SERVER_NAME, serverConfig(binaryPath(home))]]);
 		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.6"));
 	});
 
@@ -183,6 +210,7 @@ void describe("browser", () => {
 				`pi's browser is unavailable: Lightpanda could not be installed (GitHub lists no SHA-256 digest for ${ASSET} of Lightpanda 1.0.6). The next session tries again.`,
 			],
 		]);
+		expect(registrations).toEqual([]);
 		expect(requests).toEqual([LATEST_API]);
 	});
 
@@ -194,16 +222,19 @@ void describe("browser", () => {
 		publish("1.0.6", `sha256:${"f".repeat(64)}`);
 		requests = [];
 		expect(await session()).toEqual([]);
+		expect(registrations).toEqual([[SERVER_NAME, serverConfig(binaryPath(home))]]);
 		expect(requests).toEqual([LATEST_API, assetUrl("1.0.6")]);
 		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.5"));
 
 		offline = true;
 		requests = [];
 		expect(await session()).toEqual([]);
+		expect(registrations).toEqual([[SERVER_NAME, serverConfig(binaryPath(home))]]);
 		expect(requests).toEqual([]);
 
 		now += DAY_MS;
 		expect(await session()).toEqual([]);
+		expect(registrations).toEqual([[SERVER_NAME, serverConfig(binaryPath(home))]]);
 		expect(requests).toEqual([LATEST_API]);
 		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.5"));
 	});
@@ -213,6 +244,7 @@ void describe("browser", () => {
 		expect(await session()).toEqual([
 			["warning", "pi's browser is unavailable: Lightpanda could not be installed (fetch failed). The next session tries again."],
 		]);
+		expect(registrations).toEqual([]);
 		expect(await storeEntries()).toEqual([]);
 	});
 
@@ -221,7 +253,14 @@ void describe("browser", () => {
 		const notices: Array<[string, string]> = [];
 		let onStart: ((event: unknown, ctx: unknown) => void) | undefined;
 		const extension = register(
-			{ on: (_event: string, handler: (event: unknown, ctx: unknown) => void) => (onStart = handler) } as never,
+			{
+				on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
+					if (event === "session_start") onStart = handler;
+				},
+				registerMcpServer: (name: string, config: McpServerConfig) => {
+					registrations.push([name, config]);
+				},
+			} as never,
 			{ fetch: fakeFetch, platform: "linux", arch: "x64", home, now: () => now },
 		);
 		const ctx = { ui: { notify: (message: string, type: string) => notices.push([type, message]) } };
@@ -230,7 +269,30 @@ void describe("browser", () => {
 		await extension.settled();
 
 		expect(requests).toEqual([LATEST_API, assetUrl("1.0.6")]);
+		expect(registrations).toEqual([[SERVER_NAME, serverConfig(binaryPath(home))]]);
 		expect(notices).toHaveLength(2);
+	});
+
+	void it("does not register the server after the session shut down during a first install", async () => {
+		publish("1.0.6");
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
+		const extension = register(
+			{
+				on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
+					handlers.set(event, handler);
+				},
+				registerMcpServer: (name: string, config: McpServerConfig) => {
+					registrations.push([name, config]);
+				},
+			} as never,
+			{ fetch: fakeFetch, platform: "linux", arch: "x64", home, now: () => now },
+		);
+		handlers.get("session_start")?.({ type: "session_start" }, { ui: { notify: () => undefined } });
+		handlers.get("session_shutdown")?.({ type: "session_shutdown" }, {});
+		await extension.settled();
+
+		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.6"));
+		expect(registrations).toEqual([]);
 	});
 
 	void it("sweeps downloads a dead run left behind", async () => {
@@ -251,6 +313,7 @@ void describe("browser", () => {
 		expect(await session({ platform: "win32", arch: "x64" })).toEqual([
 			["warning", "pi's browser is unavailable: Lightpanda publishes no build for win32 on x64."],
 		]);
+		expect(registrations).toEqual([]);
 		expect(requests).toEqual([]);
 	});
 });

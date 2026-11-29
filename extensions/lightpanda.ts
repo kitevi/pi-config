@@ -1,29 +1,32 @@
 /**
- * Keeps Lightpanda (https://lightpanda.io) installed and current for pi's
- * browser. mcp.json declares the browser as the MCP server "browser", which runs
- * `~/.cache/pi-lightpanda/lightpanda mcp`; Lightpanda maintains the browser, the
- * server, and the tool descriptions the model reads. Spec: docs/browser.md.
+ * Registers pi's headless browser, Lightpanda (https://lightpanda.io), as the
+ * MCP server "browser" (`~/.cache/pi-lightpanda/lightpanda mcp`) and keeps the
+ * binary installed and current. Lightpanda maintains the browser, the server,
+ * and the tool descriptions the model reads. Spec: docs/browser.md.
  *
- * When a session starts, the extension looks for Lightpanda's latest release at
- * most once a day, in the background. It downloads the build for the platform,
- * checks it against the SHA-256 digest GitHub lists for it, and renames it over
- * the binary. Sessions already running keep the binary they started, so a new
- * release takes effect in the next session. Reconciliation stays offline.
- *
- * pi starts mcp.json servers when a session starts, before a first download can
- * finish, so the session that installs Lightpanda gets the browser only after
- * /mcp reconnect browser; every later session has it from the start.
+ * When a session starts, the extension registers the server right away if the
+ * binary is already installed, then checks GitHub for Lightpanda's latest
+ * release at most once a day in the background. It downloads the build for the
+ * platform, verifies it against the SHA-256 digest GitHub lists for it, and
+ * renames it over the binary: on a first install the server is registered and
+ * connects as soon as the download lands, while sessions already running keep
+ * the binary they started and use the new release from the next session.
+ * Reconciliation stays offline.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, McpServerConfig } from "@earendil-works/pi-coding-agent";
+
+export const SERVER_NAME = "browser";
 
 const LATEST_RELEASE_API = "https://api.github.com/repos/lightpanda-io/browser/releases/latest";
 const RELEASE_DOWNLOADS = "https://github.com/lightpanda-io/browser/releases/download/";
 /** Release tags such as `1.0.6` and `1.0.6-rc1`. */
 const TAG_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;
+const DIGEST_PATTERN = /^sha256:([0-9a-f]{64})$/i;
 const CHECK_INTERVAL_SECONDS = 24 * 60 * 60;
 const CHECK_TIMEOUT_MS = 15_000;
 /** A build is about 90 MB. */
@@ -31,16 +34,47 @@ const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 /** A download this old belongs to a run that died; it is swept. */
 const STALE_WORK_MS = 60 * 60 * 1000;
 
-/** The binary mcp.json runs. A fixed path: mcp.json's `command` expands `~/` but no variables. */
+const CPU_BY_ARCH: Readonly<Record<string, string>> = {
+	arm64: "aarch64",
+	x64: "x86_64",
+};
+
+const OS_BY_PLATFORM: Readonly<Record<string, string>> = {
+	darwin: "macos",
+	linux: "linux",
+};
+
+/** Where the extension installs the Lightpanda binary. */
 export function binaryPath(home: string): string {
 	return join(home, ".cache", "pi-lightpanda", "lightpanda");
 }
 
 /** The release asset for a Node `process.platform` and `process.arch`. */
 export function assetName(platform: string, arch: string): string | undefined {
-	const cpu = arch === "arm64" ? "aarch64" : arch === "x64" ? "x86_64" : undefined;
-	const os = platform === "darwin" ? "macos" : platform === "linux" ? "linux" : undefined;
+	const cpu = CPU_BY_ARCH[arch];
+	const os = OS_BY_PLATFORM[platform];
 	return cpu && os ? `lightpanda-${cpu}-${os}` : undefined;
+}
+
+/** The MCP server configuration registered as `browser` once the binary is installed. */
+export function serverConfig(command: string): McpServerConfig {
+	return {
+		description:
+			"pi's headless browser (Lightpanda): opens pages that need JavaScript, acts on them, and returns their text, links, and wireframe screenshots.",
+		command,
+		args: ["mcp"],
+		env: {
+			LIGHTPANDA_DISABLE_TELEMETRY: "true",
+			LIGHTPANDA_DISABLE_CORE_DUMP: "1",
+		},
+		exposure: "codemode",
+		toolExposure: {
+			search: "hidden",
+			classify: "hidden",
+			acceptCookies: "hidden",
+			login: "hidden",
+		},
+	};
 }
 
 /** What the extension reaches outside itself; tests replace it. */
@@ -55,7 +89,14 @@ export interface BrowserDeps {
 
 type Notify = (message: string, type: "info" | "warning") => void;
 
-export default function browser(pi: ExtensionAPI): void {
+interface Release {
+	tag: string;
+	url: string;
+	/** Lowercase hex SHA-256 of the asset. */
+	digest: string;
+}
+
+export default function lightpanda(pi: ExtensionAPI): void {
 	register(pi, {
 		fetch: (url, init) => fetch(url, init),
 		platform: process.platform,
@@ -69,18 +110,31 @@ export default function browser(pi: ExtensionAPI): void {
 export function register(pi: ExtensionAPI, deps: BrowserDeps): { settled: () => Promise<void> } {
 	const asset = assetName(deps.platform, deps.arch);
 	const binary = binaryPath(deps.home);
+	let active = false;
 	let pending: Promise<void> | undefined;
+
+	const registerServer = (): void => {
+		if (active) pi.registerMcpServer(SERVER_NAME, serverConfig(binary));
+	};
+
 	pi.on("session_start", (_event, ctx) => {
+		active = true;
 		const notify: Notify = (message, type) => ctx.ui.notify(message, type);
 		if (!asset) {
 			notify(`pi's browser is unavailable: Lightpanda publishes no build for ${deps.platform} on ${deps.arch}.`, "warning");
 			return;
 		}
+		if (existsSync(binary)) registerServer();
 		// Not awaited: a download must not hold up the session.
-		pending ??= update(binary, asset, deps, notify).finally(() => {
+		pending ??= update(binary, asset, deps, registerServer, notify).finally(() => {
 			pending = undefined;
 		});
 	});
+
+	pi.on("session_shutdown", () => {
+		active = false;
+	});
+
 	return {
 		settled: async () => {
 			await pending;
@@ -88,33 +142,36 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): { settled: () => 
 	};
 }
 
-interface Release {
-	tag: string;
-	url: string;
-	/** Lowercase hex SHA-256 of the asset. */
-	digest: string;
-}
-
 /** Installs Lightpanda, or its newer release, after checking GitHub at most once a day. */
-async function update(binary: string, asset: string, deps: BrowserDeps, notify: Notify): Promise<void> {
+async function update(
+	binary: string,
+	asset: string,
+	deps: BrowserDeps,
+	registerServer: () => void,
+	notify: Notify,
+): Promise<void> {
 	const store = dirname(binary);
-	const installed = await exists(binary);
+	const installed = existsSync(binary);
 	if (installed && !(await checkDue(store, deps.now()))) return;
 	try {
 		const release = await latestRelease(deps, asset);
 		if (!installed || release.tag !== (await readTag(join(store, "version")))) {
 			if (!installed) notify(`Installing Lightpanda ${release.tag} for pi's browser...`, "info");
 			await install(binary, release, deps);
+			if (!installed) registerServer();
 			notify(
 				installed
 					? `Lightpanda ${release.tag} is installed; pi's browser uses it from the next session.`
-					: `Lightpanda ${release.tag} is installed. pi's browser starts with the next session, or now with /mcp reconnect browser.`,
+					: `Lightpanda ${release.tag} is installed; pi's browser is ready.`,
 				"info",
 			);
 		}
 	} catch (error) {
 		if (!installed) {
-			notify(`pi's browser is unavailable: Lightpanda could not be installed (${errorMessage(error)}). The next session tries again.`, "warning");
+			notify(
+				`pi's browser is unavailable: Lightpanda could not be installed (${errorMessage(error)}). The next session tries again.`,
+				"warning",
+			);
 			return;
 		}
 		// GitHub unreachable or the download refused: keep the installed release and look again in a day.
@@ -129,18 +186,21 @@ async function latestRelease(deps: BrowserDeps, asset: string): Promise<Release>
 		headers: { accept: "application/vnd.github+json" },
 	});
 	if (!response.ok) throw new Error(`GitHub answered ${response.status} for Lightpanda's latest release`);
-	const release = (await response.json()) as { tag_name?: unknown; assets?: unknown } | null;
-	const tag = release?.tag_name;
-	if (typeof tag !== "string" || !TAG_PATTERN.test(tag)) throw new Error("Lightpanda's latest release has no usable tag");
-	const assets: unknown[] = Array.isArray(release?.assets) ? release.assets : [];
-	const entry = assets.find((item) => (item as { name?: unknown } | null)?.name === asset) as
-		| { browser_download_url?: unknown; digest?: unknown }
-		| undefined;
-	const url = entry?.browser_download_url;
-	if (typeof url !== "string" || !url.startsWith(RELEASE_DOWNLOADS)) throw new Error(`Lightpanda ${tag} has no ${asset}`);
-	const digest = typeof entry?.digest === "string" ? /^sha256:([0-9a-f]{64})$/i.exec(entry.digest)?.[1] : undefined;
+	const payload: unknown = await response.json();
+	const tag = isRecord(payload) ? payload["tag_name"] : undefined;
+	if (typeof tag !== "string" || !TAG_PATTERN.test(tag)) {
+		throw new Error("Lightpanda's latest release has no usable tag");
+	}
+	const assets = isRecord(payload) && Array.isArray(payload["assets"]) ? payload["assets"] : [];
+	const entry = assets.find((item): item is Record<string, unknown> => isRecord(item) && item["name"] === asset);
+	const url = entry?.["browser_download_url"];
+	if (typeof url !== "string" || !url.startsWith(RELEASE_DOWNLOADS)) {
+		throw new Error(`Lightpanda ${tag} has no ${asset}`);
+	}
+	const rawDigest = entry?.["digest"];
+	const digest = typeof rawDigest === "string" ? DIGEST_PATTERN.exec(rawDigest)?.[1]?.toLowerCase() : undefined;
 	if (!digest) throw new Error(`GitHub lists no SHA-256 digest for ${asset} of Lightpanda ${tag}`);
-	return { tag, url, digest: digest.toLowerCase() };
+	return { tag, url, digest };
 }
 
 /** Downloads and verifies a release, then renames it over the binary, which running sessions keep using. */
@@ -183,9 +243,13 @@ async function sweep(store: string, now: number): Promise<void> {
 }
 
 async function writeAtomically(path: string, text: string): Promise<void> {
-	const temporary = `${path}.${process.pid}.tmp`;
-	await writeFile(temporary, text);
-	await rename(temporary, path);
+	const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+	try {
+		await writeFile(temporary, text);
+		await rename(temporary, path);
+	} finally {
+		await rm(temporary, { force: true });
+	}
 }
 
 async function readTag(path: string): Promise<string | undefined> {
@@ -197,11 +261,8 @@ function readText(path: string): Promise<string | undefined> {
 	return readFile(path, "utf8").catch(() => undefined);
 }
 
-function exists(path: string): Promise<boolean> {
-	return stat(path).then(
-		() => true,
-		() => false,
-	);
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function errorMessage(error: unknown): string {

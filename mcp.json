@@ -20,24 +20,6 @@
         "resolve-library-id": "codemode",
         "query-docs": "codemode"
       }
-    },
-    "browser": {
-      "description": "pi's headless browser (Lightpanda): opens pages that need JavaScript, acts on them, and returns their text, links, and wireframe screenshots.",
-      "command": "~/.cache/pi-lightpanda/lightpanda",
-      "args": [
-        "mcp"
-      ],
-      "env": {
-        "LIGHTPANDA_DISABLE_TELEMETRY": "true",
-        "LIGHTPANDA_DISABLE_CORE_DUMP": "1"
-      },
-      "exposure": "codemode",
-      "toolExposure": {
-        "search": "hidden",
-        "classify": "hidden",
-        "acceptCookies": "hidden",
-        "login": "hidden"
-      }
     }
   }
 }
