@@ -35,7 +35,6 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 | `settings.json` | overlay at `~/.pi/agent/settings.json` |
 | `APPEND_SYSTEM.md` | managed copy at `~/.pi/agent/APPEND_SYSTEM.md` |
 | `pi-vcc-config.json`, `mcp.json`, `models.json` | overlay at `~/.pi/agent/` |
-| `coralbricks.json` | overlay at `~/.pi/agent/extensions/` |
 | `extensions/*.ts`, `prompts/`, `skills/`, `reminders/`, `keybindings.json` | symlinked into `~/.pi/agent/` |
 | `bootstrap.mjs` | the reconciler that performs setup |
 
@@ -43,7 +42,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 
 - `settings.json` sets `codemode.mode` to `only`; MCP servers are reachable only from codemode scripts.
 - `extensions/codemode-output-cap.ts` implements the codemode return cap described in the "Codemode output" section of `APPEND_SYSTEM.md`.
-- `coralbricks.json` sends `X-Coral-Pricing: cache-optimized` by default; the provider's runtime `ctrl+alt+c` toggle is overwritten on the next reconciliation.
+- `coralbricks` models (`models.json`) send `X-Coral-Pricing: cache-optimized` as a provider header and record that plan's prices, with a cache-write rate equal to input plus write because the gateway reports every uncached prompt token as `cache_write_tokens` — see `docs/coralbricks.md`.
 - `opendesign` models (`models.json`) record the gateway's `context_budget` and `output_budget`, never a catalog's `context_limit` — see `docs/opendesign.md`.
 - `deploy` models (`models.json`) need `compat.supportsDeveloperRole: false` because the gateway silently ignores `developer` messages while reasoning, and they record the measured `prompt + completion` limit as `contextWindow` — see `docs/deploy.md`.
 - `deeprelay` models (`models.json`) record the catalog's `context_length` and `max_completion_tokens`, and map `thinkingLevelMap.off` to `null` because the gateway drops `reasoning_effort: "none"` — see `docs/deeprelay.md`.

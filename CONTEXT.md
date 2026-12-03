@@ -82,9 +82,8 @@ tool-search extension stays disabled. `extensions/codemode-output-cap.ts`
 caps that codemode return at 30,000 characters, or at a script's larger `max_output_tokens`, with the full-text path and the omitted range in the omission hole. `pi-vcc-config.json` is installed
 into `~/.pi/agent/pi-vcc-config.json` for pi-vcc, which writes compaction summaries;
 `extensions/settle-compact.ts` compacts once the agent settles with context use
-at or above 90% of the model context window. `coralbricks.json` is installed
-into `~/.pi/agent/extensions/coralbricks.json` and sends
-`X-Coral-Pricing: cache-optimized` on every CoralBricks request.
+at or above 90% of the model context window. The `coralbricks` provider in
+`models.json` sends `X-Coral-Pricing: cache-optimized` on every CoralBricks request.
 - **API keys** for custom providers live outside this repo (Bitwarden). This repo
 manages *configuration*, not *credentials*.
 

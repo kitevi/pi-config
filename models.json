@@ -84,6 +84,72 @@
           "maxTokens": 131072
         }
       ]
+    },
+    "coralbricks": {
+      "baseUrl": "https://inference.coralbricks.ai/v1",
+      "api": "openai-completions",
+      "apiKey": "${CORALBRICKS_API_KEY}",
+      "headers": {
+        "X-Coral-Pricing": "cache-optimized"
+      },
+      "models": [
+        {
+          "id": "deepseek-v4.1-flash-fast",
+          "name": "DeepSeek V4.1 Flash Fast",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": "none",
+            "minimal": null,
+            "low": "low",
+            "medium": null,
+            "high": "high",
+            "xhigh": null,
+            "max": "max"
+          },
+          "input": ["text", "image"],
+          "contextWindow": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.01,
+            "output": 1.2,
+            "cacheRead": 0,
+            "cacheWrite": 0.09
+          },
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsStore": false,
+            "maxTokensField": "max_tokens"
+          }
+        },
+        {
+          "id": "amazon-ergo-1.0-value",
+          "name": "Amazon Ergo 1.0",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": "none",
+            "minimal": null,
+            "low": null,
+            "medium": null,
+            "high": "high",
+            "xhigh": null,
+            "max": null
+          },
+          "input": ["text"],
+          "contextWindow": 1048576,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.6,
+            "output": 1.8,
+            "cacheRead": 0.018,
+            "cacheWrite": 0.6
+          },
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsStore": false,
+            "maxTokensField": "max_tokens"
+          }
+        }
+      ]
     }
   }
 }

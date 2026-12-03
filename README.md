@@ -65,7 +65,6 @@ pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MC
 
 5. **Installs** JSON config files (full replacement, written atomically). If a source file is later removed from the repo, re-running setup copies the target to `<target>.bak` and then removes it:
    - `settings.json` → `~/.pi/agent/settings.json`
-   - `coralbricks.json` → `~/.pi/agent/extensions/coralbricks.json`
    - `mcp.json` → `~/.pi/agent/mcp.json`
    - `models.json` → `~/.pi/agent/models.json`
    - `pi-vcc-config.json` → `~/.pi/agent/pi-vcc-config.json`
@@ -93,10 +92,9 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `settings.json` — pi settings and the installed package list; also the repo's record of every setting
 - `keybindings.json` — unbinds the built-in commands on `Ctrl+P` so `footer-veil` can own it
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
-- `coralbricks.json` — `pi-coralbricks-provider` settings; turns on cache-optimized pricing, so a runtime `ctrl+alt+c` toggle is reset by the next setup
-- `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), and `deeprelay` ([docs](docs/deeprelay.md))
+- `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
 - `pi-vcc-config.json` — lets pi-vcc own compaction
-- `docs/` — specs: the three provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), and [`browser`](docs/browser.md)
+- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), and [`browser`](docs/browser.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.
@@ -109,6 +107,6 @@ Re-run `npm run setup` any time you change files in this repo or set up a new ma
 
 ## Note
 
-All JSON config files (`settings.json`, `coralbricks.json`, `mcp.json`, `models.json`, and `pi-vcc-config.json`) are **fully replaced** on every `npm run setup`. Any local pi settings not tracked in this repo will be overwritten.
+All JSON config files (`settings.json`, `mcp.json`, `models.json`, and `pi-vcc-config.json`) are **fully replaced** on every `npm run setup`. Any local pi settings not tracked in this repo will be overwritten.
 
 If a JSON source file is removed from the repo, re-running setup backs the target up to `<target>.bak` and deletes it. `*.bak` files are gitignored.

@@ -24,11 +24,6 @@ const links = [
 // runtime keys the installation owns, kept when the repo file omits them.
 const OVERLAYS = [
   {
-    source: join(REPO_DIR, "coralbricks.json"),
-    target: join(PI_EXTENSIONS_DIR, "coralbricks.json"),
-    label: "coralbricks settings",
-  },
-  {
     source: join(REPO_DIR, "pi-vcc-config.json"),
     target: join(PI_DIR, "pi-vcc-config.json"),
     label: "pi-vcc settings",
