@@ -1,10 +1,10 @@
 import { describe, it } from "vitest";
 import { assert } from "vitest";
-import plugin, { SETTLE_COMPACT_PERCENT } from "../extensions/settle-compact.ts";
+import plugin, { SETTLE_COMPACT_PERCENT, SETTLE_COMPACT_TOKENS } from "../extensions/settle-compact.ts";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
-function setup(percent: number | null | undefined, pending = false) {
+function setup(percent: number | null | undefined, pending = false, tokens = 1) {
 	const handlers = new Map<string, Handler>();
 	plugin({ on: (event: string, handler: Handler) => handlers.set(event, handler) } as never);
 
@@ -14,7 +14,7 @@ function setup(percent: number | null | undefined, pending = false) {
 	const ctx = {
 		hasPendingMessages: () => pending,
 		getContextUsage: () =>
-			percent === undefined ? undefined : { tokens: percent === null ? null : 1, contextWindow: 100, percent },
+			percent === undefined ? undefined : { tokens: percent === null ? null : tokens, contextWindow: 100, percent },
 		ui: { notify: (message: string, level: string) => notices.push({ message, level }) },
 		compact: (options?: { onError?: (error: Error) => void }) => {
 			compactions++;
@@ -38,6 +38,19 @@ void describe("settle-compact", () => {
 		guard.settle();
 		assert.equal(guard.compactions(), 0);
 		assert.equal(guard.notices.length, 0);
+	});
+
+	void it("compacts at the token cap below the percent threshold", () => {
+		const guard = setup(10, false, SETTLE_COMPACT_TOKENS);
+		guard.settle();
+		assert.equal(guard.compactions(), 1);
+		assert.match(guard.notices[0]?.message ?? "", /100K tokens, 10%/);
+	});
+
+	void it("leaves context below both thresholds alone", () => {
+		const guard = setup(10, false, SETTLE_COMPACT_TOKENS - 1);
+		guard.settle();
+		assert.equal(guard.compactions(), 0);
 	});
 
 	void it("skips aborted runs", () => {

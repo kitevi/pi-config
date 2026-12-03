@@ -30,7 +30,11 @@ npm run setup
 
 ## Codemode
 
-`settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call, and `extensions/codemode-output-cap.ts` caps the return at 30,000 characters; the "Codemode output" section of `APPEND_SYSTEM.md` describes what the model sees when a return is longer. `npm:@sting8k/pi-vcc` replaces pi's summarizer (`pi-vcc-config.json`), and `extensions/settle-compact.ts` compacts once the agent settles with context use at or above 90% of the model window.
+`settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call, and `extensions/codemode-output-cap.ts` caps the return at 30,000 characters; the "Codemode output" section of `APPEND_SYSTEM.md` describes what the model sees when a return is longer. `npm:@sting8k/pi-vcc` replaces pi's summarizer (`pi-vcc-config.json`), and `extensions/settle-compact.ts` compacts once the agent settles with context use at or above 90% of the model window or 100K tokens, whichever comes first.
+
+## Meter
+
+`extensions/meter.ts` appends one line to every tool result the model sees, such as `[pi meter: context 48.2K of 1M (5%) · session cost $0.41 · this run 14 turns, 6m12s]`. It reports numbers without instructions, like the status footer of Freehand (arXiv 2612.02442). The line is fixed when the result is recorded, so it never invalidates the prompt cache. Add `provider/id` to `METER_DISABLED_MODELS` at the top of the file to turn it off for a model, then `/reload`.
 
 ## Code search
 
