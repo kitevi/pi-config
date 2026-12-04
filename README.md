@@ -34,7 +34,7 @@ npm run setup
 
 ## Compaction
 
-`extensions/compaction.ts` has the model that `compaction.json` names (`provider` and `model`) write the compaction summary, through pi's own summarizer, and falls back to the session model when that model is unknown, unauthenticated or fails, saying why in a chat entry that is TUI-only and never reaches the model. It also compacts once the agent settles with 100K tokens in context, unless the run was aborted or ended in a provider error. Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were. The spec is [`docs/compaction.md`](docs/compaction.md).
+`extensions/compaction.ts` has the model that `compaction.json` names (`provider` and `model`) write the compaction summary, through pi's own summarizer, and falls back to the session model when that model is unknown, unauthenticated or fails, saying why in a chat entry that is TUI-only and never reaches the model. Every summary it writes also carries a source anchor, the user's own messages quoted verbatim, and the `session_recall` tool (callable through codemode) searches the raw history for details the summary dropped. It also compacts once the agent settles with 100K tokens in context, unless the run was aborted or ended in a provider error. Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were. The spec is [`docs/compaction.md`](docs/compaction.md).
 
 ## Meter
 
@@ -91,7 +91,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `git-editor-guard.ts` — stops git from spawning an interactive editor inside agent `bash` calls
   - `codemode-output-cap.ts` — caps the codemode return at 30,000 characters and spills the rest to a temp file
   - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider
-  - `compaction.ts` — writes compaction summaries with the model in `compaction.json` and compacts once the agent settles at ≥ 100K tokens (`SETTLE_COMPACT_TOKENS`) ([Compaction](#compaction))
+  - `compaction.ts` — writes compaction summaries with the model in `compaction.json`, adds a bounded source anchor plus the `session_recall` tool, and compacts once the agent settles at ≥ 100K tokens (`SETTLE_COMPACT_TOKENS`) ([Compaction](#compaction))
   - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
   - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))

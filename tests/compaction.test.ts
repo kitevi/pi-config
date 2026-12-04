@@ -3,13 +3,47 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { assert, describe, it } from "vitest";
-import plugin, { readSummaryModel, SETTLE_COMPACT_TOKENS } from "../extensions/compaction.ts";
+import plugin, {
+	ANCHOR_MAX_CHARS,
+	ANCHOR_MESSAGE_MAX_CHARS,
+	ANCHOR_ORIGINAL_MAX_CHARS,
+	buildAnchor,
+	capMiddle,
+	readSummaryModel,
+	RECALL_MAX_CHARS,
+	recallSession,
+	SETTLE_COMPACT_TOKENS,
+	stripAnchor,
+	SUMMARY_MAX_CHARS,
+} from "../extensions/compaction.ts";
+import {
+	assistantText,
+	compactionEntry,
+	contextEdit,
+	FACTS,
+	messageEntry,
+	sessionEntries,
+	toolResult,
+	user,
+} from "./fixtures/session-entries.ts";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 type Notice = { message: string; level: string };
 type Component = { render: (width: number) => readonly string[] };
 type Renderer = (entry: unknown, options: unknown, theme: unknown) => Component | undefined;
 type Appended = { customType: string; data?: unknown };
+type Tool = {
+	name: string;
+	description: string;
+	parameters: unknown;
+	execute: (
+		toolCallId: string,
+		params: Record<string, unknown>,
+		signal: AbortSignal | undefined,
+		onUpdate: unknown,
+		ctx: unknown,
+	) => Promise<{ content: Array<{ type: string; text: string }>; details?: unknown; isError?: boolean }>;
+};
 
 const usage = {
 	input: 100,
@@ -74,12 +108,14 @@ function reasonOf(entry: Appended | undefined): string {
 function loadPlugin(configPath: () => string) {
 	const handlers = new Map<string, Handler>();
 	const renderers = new Map<string, Renderer>();
+	const tools = new Map<string, Tool>();
 	const entries: Appended[] = [];
 	let sent = 0;
 	plugin(
 		{
 			on: (event: string, handler: Handler) => handlers.set(event, handler),
 			registerEntryRenderer: (customType: string, renderer: Renderer) => renderers.set(customType, renderer),
+			registerTool: (tool: Tool) => tools.set(tool.name, tool),
 			appendEntry: (customType: string, data?: unknown) => entries.push({ customType, data }),
 			// A message would reach the model; the notice must not be one.
 			sendMessage: () => sent++,
@@ -87,7 +123,7 @@ function loadPlugin(configPath: () => string) {
 		} as never,
 		configPath,
 	);
-	return { handlers, renderers, entries, sent: () => sent };
+	return { handlers, renderers, tools, entries, sent: () => sent };
 }
 
 async function setupSummary(
@@ -556,5 +592,328 @@ void describe("settle compaction", () => {
 		});
 		guard.settle();
 		assert.equal(guard.compactions(), 1);
+	});
+});
+
+void describe("source anchor", () => {
+	void it("keeps the original and folded user messages with their entry IDs", () => {
+		const entries = [
+			user("u1", "Build the parser\nNever use eval"),
+			messageEntry("u-wrapper", { role: "user", content: "<system-reminder>\ninternal\n</system-reminder>", timestamp: 1 }),
+			user("u2", "Use port 43117"),
+			user("keep", "This stays in the recent tail"),
+		];
+		const anchor = buildAnchor(entries, "keep");
+		assert.include(anchor, '<original-task entry="u1">');
+		assert.include(anchor, "> Build the parser\n> Never use eval");
+		assert.include(anchor, '<user-message entry="u2">');
+		assert.include(anchor, "> Use port 43117");
+		assert.notInclude(anchor, "system-reminder");
+		assert.notInclude(anchor, 'entry="keep"');
+	});
+
+	void it("keeps later corrections after earlier instructions and collapses repeated later text", () => {
+		const anchor = buildAnchor(sessionEntries(), "kept");
+		assert.isBelow(anchor.indexOf(FACTS.portBefore), anchor.indexOf(FACTS.withdrawal));
+		assert.isBelow(anchor.indexOf(FACTS.withdrawal), anchor.indexOf(FACTS.portAfter));
+		assert.include(anchor, 'entry="u-continue-2"');
+		assert.notInclude(anchor, 'entry="u-continue-1"');
+	});
+
+	void it("keeps only what the user typed after a skill invocation", () => {
+		const skill =
+			'<skill name="review" location="/skills/review/SKILL.md">\nReferences are relative to /skills/review.\n\nSkill instructions the user did not write\n</skill>';
+		const anchor = buildAnchor(
+			[user("u1", "Original task"), user("u2", skill + "\n\nreview the parser"), user("u3", skill), user("keep", "kept")],
+			"keep",
+		);
+		assert.include(anchor, 'entry="u2"');
+		assert.include(anchor, "> review the parser");
+		assert.notInclude(anchor, "Skill instructions");
+		assert.notInclude(anchor, 'entry="u3"');
+	});
+
+	void it("keeps a long original task whole up to its own, larger cap", () => {
+		const whole = buildAnchor([user("u1", "START" + "Q".repeat(5_000) + "END"), user("keep", "kept")], "keep");
+		assert.equal(whole.split("Q").length - 1, 5_000);
+
+		const capped = buildAnchor([user("u1", "START" + "Q".repeat(20_000) + "END"), user("keep", "kept")], "keep");
+		assert.isAbove(capped.split("Q").length - 1, ANCHOR_MESSAGE_MAX_CHARS);
+		assert.isBelow(capped.split("Q").length - 1, ANCHOR_ORIGINAL_MAX_CHARS);
+		assert.include(capped, "START");
+		assert.include(capped, "END");
+		assert.include(capped, "fetch entry u1 with session_recall");
+	});
+
+	void it("caps one long message without losing its entry ID or its ends", () => {
+		const long = "START" + "Q".repeat(10_000) + "END";
+		const anchor = buildAnchor([user("u1", "Original"), user("long", long), user("keep", "kept")], "keep");
+		assert.include(anchor, 'entry="long"');
+		assert.include(anchor, "START");
+		assert.include(anchor, "END");
+		assert.include(anchor, "fetch entry long with session_recall");
+		assert.isBelow(anchor.split("Q").length - 1, ANCHOR_MESSAGE_MAX_CHARS);
+		assert.match(anchor, /<\/pi-compaction-anchor>$/);
+	});
+
+	void it("keeps the original and the newest messages when the anchor is over budget", () => {
+		const entries = [user("u-original", "Original task\n" + "background ".repeat(1_000))];
+		for (let i = 0; i < 40; i++) entries.push(user("u-" + i, i + ": " + "detail ".repeat(120)));
+		entries.push(user("kept", "recent"));
+		const anchor = buildAnchor(entries, "kept");
+		assert.isAtMost(anchor.length, ANCHOR_MAX_CHARS);
+		assert.include(anchor, '<original-task entry="u-original">');
+		assert.include(anchor, '<user-message entry="u-39">');
+		assert.include(anchor, "<recall>");
+		assert.match(anchor, /<\/pi-compaction-anchor>$/);
+
+		const kept = anchor.split("<user-message ").length - 1;
+		const omitted = Number(anchor.match(/<omitted count="(\d+)"/)?.[1]);
+		assert.isAbove(omitted, 0);
+		assert.equal(kept + omitted, 40);
+	});
+
+	void it("removes an old anchor before pi updates the summary", () => {
+		const summary = "## Goal\nKeep the parser strict\n\n<read-files>\nsrc/parser.ts\n</read-files>";
+		const anchor = buildAnchor([user("u1", "Never use eval")], "missing");
+		assert.equal(stripAnchor(summary + "\n\n" + anchor), summary);
+		assert.equal(stripAnchor(summary), summary);
+	});
+
+	void it("removes an anchor that sits before pi's file lists", () => {
+		const anchor = buildAnchor([user("u1", "Never use eval")], "missing");
+		const files = "<read-files>\nsrc/parser.ts\n</read-files>";
+		assert.equal(stripAnchor("## Goal\nKeep going\n\n" + anchor + "\n\n" + files), "## Goal\nKeep going\n\n" + files);
+	});
+
+	void it("removes an anchor whose user text mentions the anchor tags", () => {
+		const summary = "## Goal\nKeep going";
+		for (const text of [
+			"Document <pi-compaction-anchor> in the README",
+			"End the block with </pi-compaction-anchor>",
+			"<pi-compaction-anchor>\n</pi-compaction-anchor>",
+		]) {
+			const anchor = buildAnchor([user("u1", text), user("keep", "kept")], "keep");
+			assert.equal(stripAnchor(summary + "\n\n" + anchor), summary, text);
+		}
+	});
+
+	void it("caps the middle of a long summary", () => {
+		const text = "start\n" + "x".repeat(1_000) + "\nend";
+		const capped = capMiddle(text, 100, "\n[... omitted ...]\n");
+		assert.isAtMost(capped.length, 100);
+		assert.match(capped, /^start\n/);
+		assert.match(capped, /\nend$/);
+		assert.include(capped, "[... omitted ...]");
+	});
+});
+
+void describe("checkpoint bounds", () => {
+	void it("caps a runaway summary while preserving its tail, file lists, and anchor", async () => {
+		const huge = "## Goal\n" + "x".repeat(100_000) + "\n## Next Steps\nKeep the parser strict";
+		const harness = await setupSummary({
+			config: goodConfig,
+			reply: () => response(huge),
+			branchEntries: [user("u1", "Never use eval"), user("keep", "kept")],
+		});
+		try {
+			const result = await harness.run();
+			const summary = result?.compaction?.summary ?? "";
+			assert.isAtMost(summary.length, SUMMARY_MAX_CHARS + ANCHOR_MAX_CHARS + 2);
+			assert.include(summary, "## Goal");
+			assert.include(summary, "## Next Steps\nKeep the parser strict");
+			assert.include(summary, "middle of the summary was omitted");
+			assert.include(summary, "<read-files>\nsrc/parser.ts\n</read-files>");
+			assert.include(summary, "<modified-files>\nsrc/new.ts\n</modified-files>");
+			assert.equal(summary.split("<read-files>").length - 1, 1);
+			assert.include(summary, "<pi-compaction-anchor>");
+		} finally {
+			await harness.cleanup();
+		}
+	});
+
+	void it("strips the previous anchor from the update request", async () => {
+		const oldAnchor = buildAnchor([user("u1", "Never use eval")], "missing");
+		const harness = await setupSummary({ config: goodConfig });
+		try {
+			await harness.run({ preparation: preparation({ previousSummary: "## Goal\nOld goal\n\n" + oldAnchor }) });
+			const request = prompt(harness.requests[0]);
+			assert.include(request, "<previous-summary>\n## Goal\nOld goal\n</previous-summary>");
+			assert.notInclude(request, "<pi-compaction-anchor>");
+		} finally {
+			await harness.cleanup();
+		}
+	});
+
+	void it("caps carried file lists and keeps current paths", async () => {
+		const oldPaths = Array.from({ length: 1_000 }, (_, i) => "old/read-" + i + ".ts");
+		const harness = await setupSummary({
+			config: goodConfig,
+			branchEntries: [compactionEntry("c1", { readFiles: oldPaths, modifiedFiles: ["old/edit.ts"] })],
+		});
+		try {
+			const result = await harness.run({
+				preparation: preparation({
+					fileOps: {
+						read: new Set(["current/read.ts"]),
+						written: new Set<string>(),
+						edited: new Set(["current/edit.ts"]),
+					},
+				}),
+			});
+			const details = result?.compaction?.details;
+			assert.isAtMost(details?.readFiles.length ?? 0, 200);
+			assert.isAtMost(details?.modifiedFiles.length ?? 0, 200);
+			assert.include(details?.readFiles ?? [], "current/read.ts");
+			assert.include(details?.modifiedFiles ?? [], "current/edit.ts");
+			assert.include(result?.compaction?.summary ?? "", "current/read.ts");
+		} finally {
+			await harness.cleanup();
+		}
+	});
+});
+
+void describe("session_recall", () => {
+	void it("finds exact details in folded tool results", () => {
+		const result = recallSession(sessionEntries(), { query: "EADDRINUSE" });
+		assert.include(result, "entry r-error");
+		assert.include(result, FACTS.error);
+	});
+
+	void it("indexes codemode nested calls without claiming their output", () => {
+		const result = recallSession(sessionEntries(), { query: "runInBand" });
+		assert.include(result, "entry r-codemode");
+		assert.include(result, "Nested tool call: bash");
+		assert.include(result, FACTS.command);
+		assert.include(result, "status=error");
+	});
+
+	void it("fetches a bounded entry by ID and paginates with an exact offset", () => {
+		const entries = [toolResult("long", "x".repeat(20_000))];
+		const first = recallSession(entries, { entryId: "long" });
+		assert.isAtMost(first.length, RECALL_MAX_CHARS);
+		const match = first.match(/offset=(\d+)\]/);
+		assert.ok(match, "expected a next offset");
+		const offset = Number(match[1]);
+		assert.isAbove(offset, 0);
+		const second = recallSession(entries, { entryId: "long", offset });
+		assert.isAtMost(second.length, RECALL_MAX_CHARS);
+		assert.include(second, "chars " + offset + "-");
+	});
+
+	void it("searches within one entry around the first match", () => {
+		const text = "before ".repeat(200) + "needle" + " after".repeat(200);
+		const result = recallSession([toolResult("long", text)], { entryId: "long", query: "needle" });
+		assert.isAtMost(result.length, RECALL_MAX_CHARS);
+		assert.include(result, "needle");
+		assert.include(result, "entry long");
+	});
+
+	void it("ranks the entry holding the distinctive word above bulky entries of everyday words", () => {
+		const everyday = "what was the output of the file ".repeat(200);
+		const entries = [toolResult("target", "EADDRINUSE on port 43117")];
+		for (let i = 0; i < 59; i++) entries.push(toolResult("bulk-" + i, everyday));
+		const result = recallSession(entries, { query: "what was the EADDRINUSE" });
+		assert.equal(result.match(/\[entry ([^,]+),/)?.[1], "target");
+	});
+
+	void it("centres each snippet on the rarest word of the query", () => {
+		const text = "the start of a long output. " + "filler words here. ".repeat(300) + "found NEEDLE-123 deep inside.";
+		const entries = [toolResult("long", text), toolResult("other", "the other output"), toolResult("third", "another the output")];
+		assert.include(recallSession(entries, { query: "the needle-123" }), "NEEDLE-123");
+	});
+
+	void it("jumps to the rarest word when a fetch carries a query of ordinary words", () => {
+		const text = "the start. ".repeat(2_000) + "found NEEDLE-123 here. " + "the end. ".repeat(2_000);
+		const entries = [toolResult("long", text), toolResult("other", "the other output")];
+		const result = recallSession(entries, { entryId: "long", query: "what was the needle-123" });
+		assert.isAtMost(result.length, RECALL_MAX_CHARS);
+		assert.include(result, "NEEDLE-123");
+	});
+
+	void it("applies context-edit replacements and tombstones", () => {
+		const entries = [
+			user("u1", "old secret value"),
+			user("u2", "remove me"),
+			contextEdit("e1", "u1", { content: "new value" }),
+			contextEdit("e2", "u2", null),
+		];
+		assert.include(recallSession(entries, { query: "new value" }), "entry u1");
+		assert.equal(recallSession(entries, { query: "old secret" }), "No matches; try fewer or different words.");
+		assert.equal(recallSession(entries, { query: "remove me" }), "No matches; try fewer or different words.");
+	});
+
+	void it("rejects missing arguments and unknown entry IDs", () => {
+		assert.throws(() => recallSession([], {}), /needs a query or an entryId/);
+		assert.throws(() => recallSession([], { entryId: "missing" }), /no message entry/);
+		assert.throws(() => recallSession([], { query: "x", offset: -1 }), /non-negative/);
+	});
+
+	void it("is registered as a tool that codemode can call", async () => {
+		const { tools } = loadPlugin(() => "unused");
+		const tool = tools.get("session_recall");
+		assert.ok(tool, "expected session_recall to be registered");
+		assert.match(tool.description, /raw history/);
+		const result = await tool.execute("call-1", { query: "EADDRINUSE" }, undefined, undefined, {
+			sessionManager: { getBranch: () => sessionEntries() },
+		});
+		assert.isUndefined(result.isError);
+		assert.include(result.content[0]?.text ?? "", FACTS.error);
+	});
+});
+
+void describe("repeated compaction", () => {
+	void it("keeps source-backed constraints and recall through 25 compactions", async () => {
+		let compactions = 0;
+		// Deliberately lossy: only the anchor can carry the details forward.
+		const harness = await setupSummary({
+			config: goodConfig,
+			reply: () => response("## Goal\nLossy summary " + compactions + "\n## Progress\nStill working"),
+		});
+		try {
+			let branch = sessionEntries();
+			let previousSummary: string | undefined;
+			for (compactions = 1; compactions <= 25; compactions++) {
+				const kept = "kept-" + compactions;
+				branch = [
+					...branch,
+					user("u-progress-" + compactions, "Progress update " + compactions),
+					assistantText("a-progress-" + compactions, "Working on step " + compactions),
+					user(kept, "Recent tail " + compactions),
+				];
+				const result = await harness.run({
+					branchEntries: branch,
+					preparation: preparation({
+						firstKeptEntryId: kept,
+						previousSummary,
+						fileOps: {
+							read: new Set(["src/read-" + compactions + ".ts"]),
+							written: new Set<string>(),
+							edited: new Set(["src/edit-" + compactions + ".ts"]),
+						},
+					}),
+				});
+				const compaction = result?.compaction;
+				assert.ok(compaction, "compaction " + compactions);
+				previousSummary = compaction.summary;
+				branch = [...branch, compactionEntry("c-" + compactions, compaction.details)];
+				assert.notInclude(prompt(harness.requests.at(-1)), "<pi-compaction-anchor>", "request " + compactions);
+
+				if (![1, 10, 20, 25].includes(compactions)) continue;
+				const label = "compaction " + compactions;
+				const summary = compaction.summary;
+				assert.isAtMost(summary.length, SUMMARY_MAX_CHARS + ANCHOR_MAX_CHARS + 2, label);
+				assert.equal(summary.split("<pi-compaction-anchor>").length - 1, 1, label);
+				assert.notInclude(stripAnchor(summary), "<pi-compaction-anchor>", label);
+				assert.include(summary, "Later user messages override earlier ones", label);
+				for (const fact of [FACTS.original, FACTS.withdrawal, FACTS.portAfter]) assert.include(summary, fact, label);
+				assert.include(recallSession(branch, { query: "EADDRINUSE" }), "entry r-error", label);
+				assert.include(recallSession(branch, { query: "runInBand" }), "entry r-codemode", label);
+				assert.include(recallSession(branch, { entryId: "r-codemode" }), FACTS.path, label);
+			}
+			assert.lengthOf(harness.requests, 25);
+		} finally {
+			await harness.cleanup();
+		}
 	});
 });

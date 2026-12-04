@@ -1,10 +1,10 @@
 # Compaction (`extensions/compaction.ts`)
 
 Pi compacts by replacing old history with a summary and keeping the most recent
-messages as they were. `extensions/compaction.ts` changes two things: which
-model writes the summary, and when compaction starts. The cut point, the
-summary format, split turns, the update of the previous summary and the file
-lists all stay pi's own.
+messages as they were. `extensions/compaction.ts` changes three things: which
+model writes the summary, what source-backed state survives every rewrite, and
+when compaction starts. The cut point, the summary format, split turns, the
+update of the previous summary and the file lists all stay pi's own.
 
 Checked on 2026-12-04 against pi 1.8.0, driving pi over RPC in an isolated
 `--agent-dir` against a local OpenAI-compatible stub with separate credentials
@@ -60,6 +60,71 @@ Three things differ from pi's summarizer:
   into compactions it wrote itself; a summary from an extension is stored
   without that link, so the extension merges the newest earlier compaction's
   `details` into the preparation.
+
+## The source anchor and recall
+
+A small summary model cannot be trusted to carry every constraint through
+repeated rewrites of its own summary. Each compaction therefore stores a
+checkpoint of two parts:
+
+1. Pi's model-written summary, for the goal, progress and next action.
+2. A source anchor, rebuilt from the raw session at every compaction: the
+   original task and the user messages that were folded away, verbatim, oldest
+   first, each with its entry ID, under a note that later messages override
+   earlier ones. When they do not all fit, the anchor keeps the original task
+   and the newest messages, says how many it left out, and points to recall.
+
+Only what the user typed counts. Injected reminders are left out, and a
+`/skill:` command contributes its arguments, not the skill text pi expands it
+into.
+
+The summary model never sees the anchor. The extension strips the old one from
+the previous summary before pi updates it and appends a fresh one afterwards,
+so anchors do not accumulate and the model cannot rewrite them. User text sits
+in a blockquote and a marker counts only as a whole line, so a message that
+mentions the anchor's tags cannot split or hide it.
+
+`session_recall` is the escape hatch for exact details. It reads the raw branch
+at call time, folded entries included, so there is no index or state to keep.
+It can:
+
+- search user and assistant text, tool calls and their arguments, tool
+  results, and codemode's nested-call metadata, returning at most eight
+  snippets with entry IDs. Entries rank by the query words they contain, a word
+  that few entries contain counting for more, and each snippet centres on the
+  rarest word, so everyday words in a query do not bury the distinctive one;
+- fetch one entry by ID, one bounded excerpt at a time, with the exact offset
+  of the next page, or starting at the match when given a query;
+- apply append-only context edits, so replaced or removed text is not
+  resurrected.
+
+The tool is registered normally, so codemode-only mode reaches it as
+`tools.session_recall({ query })` or `tools.session_recall({ entryId })`. Pi does
+not persist the output of a nested call that succeeded, so of a codemode run
+only the script, its visible output and the nested calls' names and arguments
+can be recovered.
+
+| Part | Bound | Constant |
+|---|---|---|
+| Model-written summary, with its file lists | 24,000 characters | `SUMMARY_MAX_CHARS` |
+| Source anchor | 12,000 characters | `ANCHOR_MAX_CHARS` |
+| The original task in the anchor | 6,000 characters | `ANCHOR_ORIGINAL_MAX_CHARS` |
+| Each later user message in the anchor | 2,000 characters | `ANCHOR_MESSAGE_MAX_CHARS` |
+| Each file list | 200 paths and 4,000 characters | |
+| Recall search | 8 entries, 240-character snippets | |
+| Recall fetch | 8,000 characters per call | `RECALL_MAX_CHARS` |
+
+A checkpoint written by this extension is at most 36,002 characters (summary,
+two line breaks, anchor) plus the 20K-token recent tail, so a runaway summary
+cannot make the next compaction larger than the one before it. The bounds are
+constants in `extensions/compaction.ts`, not configuration.
+
+`tests/compaction.test.ts` runs 25 compactions with a deliberately lossy stub
+summary model. At compactions 1, 10, 20 and 25 the original task, a later
+withdrawal, a changed value and the exact error, command and path are still
+reachable, and the checkpoint is within its bounds. That shows the anchor and
+recall work, not that a given model follows them; check that against the live
+summary model.
 
 ## What stays verbatim
 
@@ -151,6 +216,12 @@ mode have no UI and say nothing.
 Pi already reports a compaction that fails outright (a red `Error: Compaction
 failed: ...` line that the redraw does not wipe), so the extension adds nothing
 for that case.
+
+A fallback checkpoint is written by pi's own summarizer: it gets no fresh anchor
+and no hard caps for that one compaction, and the previous anchor reaches the
+session model as part of the previous summary. The next successful extension
+compaction rebuilds the anchor from the raw session and strips any anchor that
+is still intact.
 
 ## Why not a subagent
 
