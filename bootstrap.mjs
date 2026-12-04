@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 const HOME = resolve(homedir());
 const REPO_DIR = dirname(fileURLToPath(import.meta.url));
 const PI_DIR = join(HOME, ".pi", "agent");
+// mcporter reads its MCP servers from here, and Pi Fabric reaches them through mcporter.
+const MCPORTER_DIR = join(HOME, ".mcporter");
 const EXTENSIONS_DIR = join(REPO_DIR, "extensions");
 const PI_EXTENSIONS_DIR = join(PI_DIR, "extensions");
 const APPEND_SYSTEM_SOURCE = join(REPO_DIR, "APPEND_SYSTEM.md");
@@ -24,9 +26,9 @@ const links = [
 // runtime keys the installation owns, kept when the repo file omits them.
 const OVERLAYS = [
   {
-    source: join(REPO_DIR, "compaction.json"),
-    target: join(PI_DIR, "compaction.json"),
-    label: "compaction config",
+    source: join(REPO_DIR, "fabric.json"),
+    target: join(PI_DIR, "fabric.json"),
+    label: "Pi Fabric config",
   },
   {
     source: join(REPO_DIR, "models.json"),
@@ -42,9 +44,9 @@ const OVERLAYS = [
     preserve: ["deviceId", "lastChangelogVersion", "extensionChangelogVersions"],
   },
   {
-    source: join(REPO_DIR, "mcp.json"),
-    target: join(PI_DIR, "mcp.json"),
-    label: "MCP config",
+    source: join(REPO_DIR, "mcporter.json"),
+    target: join(MCPORTER_DIR, "mcporter.json"),
+    label: "mcporter config",
   },
 ];
 
@@ -56,10 +58,14 @@ const PRESERVED_KEY_GUARDS = {
   extensionChangelogVersions: (value) => isObject(value) && Object.values(value).every(isNonEmptyString),
 };
 
-// Every managed path lives inside ~/.pi/agent; anything else is a bug.
+// Every managed path lives inside ~/.pi/agent or ~/.mcporter; anything else is a bug.
 function assertSafePath(path) {
-  const rel = relative(PI_DIR, resolve(path));
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+  const resolved = resolve(path);
+  const managed = [PI_DIR, MCPORTER_DIR].some((root) => {
+    const rel = relative(root, resolved);
+    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  });
+  if (!managed) {
     throw new Error(`Refusing unsafe path write: ${path}`);
   }
 }

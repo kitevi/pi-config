@@ -1,26 +1,23 @@
 /**
- * Registers pi's headless browser, Lightpanda (https://lightpanda.io), as the
- * MCP server "browser" (`~/.cache/pi-lightpanda/lightpanda mcp`) and keeps the
- * binary installed and current. Lightpanda maintains the browser, the server,
- * and the tool descriptions the model reads. Spec: docs/browser.md.
+ * Keeps pi's headless browser, Lightpanda (https://lightpanda.io), installed
+ * and current at `~/.cache/pi-lightpanda/lightpanda`. `mcporter.json` declares
+ * the MCP server "browser" that runs `lightpanda mcp` from there, so Pi Fabric
+ * reaches its tools as `mcp.browser.*`. Lightpanda maintains the browser, the
+ * server, and the tool descriptions the model reads. Spec: docs/browser.md.
  *
- * When a session starts, the extension registers the server right away if the
- * binary is already installed, then checks GitHub for Lightpanda's latest
+ * When a session starts, the extension checks GitHub for Lightpanda's latest
  * release at most once a day in the background. It downloads the build for the
  * platform, verifies it against the SHA-256 digest GitHub lists for it, and
- * renames it over the binary: on a first install the server is registered and
- * connects as soon as the download lands, while sessions already running keep
- * the binary they started and use the new release from the next session.
- * Reconciliation stays offline.
+ * renames it over the binary: sessions already running keep the binary they
+ * started and use the new release from the next session. Reconciliation stays
+ * offline.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ExtensionAPI, McpServerConfig } from "@earendil-works/pi-coding-agent";
-
-export const SERVER_NAME = "browser";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const LATEST_RELEASE_API = "https://api.github.com/repos/lightpanda-io/browser/releases/latest";
 const RELEASE_DOWNLOADS = "https://github.com/lightpanda-io/browser/releases/download/";
@@ -56,27 +53,6 @@ export function assetName(platform: string, arch: string): string | undefined {
 	return cpu && os ? `lightpanda-${cpu}-${os}` : undefined;
 }
 
-/** The MCP server configuration registered as `browser` once the binary is installed. */
-export function serverConfig(command: string): McpServerConfig {
-	return {
-		description:
-			"pi's headless browser (Lightpanda): opens pages that need JavaScript, acts on them, and returns their text, links, and wireframe screenshots.",
-		command,
-		args: ["mcp"],
-		env: {
-			LIGHTPANDA_DISABLE_TELEMETRY: "true",
-			LIGHTPANDA_DISABLE_CORE_DUMP: "1",
-		},
-		exposure: "codemode",
-		toolExposure: {
-			search: "hidden",
-			classify: "hidden",
-			acceptCookies: "hidden",
-			login: "hidden",
-		},
-	};
-}
-
 /** What the extension reaches outside itself; tests replace it. */
 export interface BrowserDeps {
 	fetch: (url: string, init: { signal: AbortSignal; headers?: Record<string, string> }) => Promise<Response>;
@@ -110,29 +86,18 @@ export default function lightpanda(pi: ExtensionAPI): void {
 export function register(pi: ExtensionAPI, deps: BrowserDeps): { settled: () => Promise<void> } {
 	const asset = assetName(deps.platform, deps.arch);
 	const binary = binaryPath(deps.home);
-	let active = false;
 	let pending: Promise<void> | undefined;
 
-	const registerServer = (): void => {
-		if (active) pi.registerMcpServer(SERVER_NAME, serverConfig(binary));
-	};
-
 	pi.on("session_start", (_event, ctx) => {
-		active = true;
 		const notify: Notify = (message, type) => ctx.ui.notify(message, type);
 		if (!asset) {
 			notify(`pi's browser is unavailable: Lightpanda publishes no build for ${deps.platform} on ${deps.arch}.`, "warning");
 			return;
 		}
-		if (existsSync(binary)) registerServer();
 		// Not awaited: a download must not hold up the session.
-		pending ??= update(binary, asset, deps, registerServer, notify).finally(() => {
+		pending ??= update(binary, asset, deps, notify).finally(() => {
 			pending = undefined;
 		});
-	});
-
-	pi.on("session_shutdown", () => {
-		active = false;
 	});
 
 	return {
@@ -143,13 +108,7 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): { settled: () => 
 }
 
 /** Installs Lightpanda, or its newer release, after checking GitHub at most once a day. */
-async function update(
-	binary: string,
-	asset: string,
-	deps: BrowserDeps,
-	registerServer: () => void,
-	notify: Notify,
-): Promise<void> {
+async function update(binary: string, asset: string, deps: BrowserDeps, notify: Notify): Promise<void> {
 	const store = dirname(binary);
 	const installed = existsSync(binary);
 	if (installed && !(await checkDue(store, deps.now()))) return;
@@ -158,13 +117,7 @@ async function update(
 		if (!installed || release.tag !== (await readTag(join(store, "version")))) {
 			if (!installed) notify(`Installing Lightpanda ${release.tag} for pi's browser...`, "info");
 			await install(binary, release, deps);
-			if (!installed) registerServer();
-			notify(
-				installed
-					? `Lightpanda ${release.tag} is installed; pi's browser uses it from the next session.`
-					: `Lightpanda ${release.tag} is installed; pi's browser is ready.`,
-				"info",
-			);
+			notify(`Lightpanda ${release.tag} is installed; pi's browser uses it from the next session.`, "info");
 		}
 	} catch (error) {
 		if (!installed) {

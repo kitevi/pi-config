@@ -14,12 +14,16 @@ import { describe, it } from "vitest";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
+async function repoSettings(): Promise<{ extensions: string[]; packages: unknown[] }> {
+	return JSON.parse(await readFile(join(repoRoot, "settings.json"), "utf8")) as { extensions: string[]; packages: unknown[] };
+}
+
 void describe("Pi runtime compatibility", () => {
-	void it("loads local extensions with native MCP and codemode, and leaves tool search off", async () => {
+	void it("loads local extensions with Pi's built-in MCP, codemode, and tool search switched off", async () => {
 		const home = await mkdtemp(join(tmpdir(), "pi-config-runtime-"));
 
 		try {
-			const settings = JSON.parse(await readFile(join(repoRoot, "settings.json"), "utf8"));
+			const settings = await repoSettings();
 			const extensionPaths = (await readdir(join(repoRoot, "extensions")))
 				.filter((name) => name.endsWith(".ts"))
 				.map((name) => join(repoRoot, "extensions", name));
@@ -41,12 +45,14 @@ void describe("Pi runtime compatibility", () => {
 			await loader.reload();
 			const loaded = loader.getExtensions();
 			assert.deepEqual(loaded.errors, []);
-			assert.deepEqual(
-				loaded.extensions.map((extension) => extension.path).sort(),
-				[...extensionPaths, "builtin:codemode", "builtin:mcp"].sort(),
-			);
+			assert.deepEqual(loaded.extensions.map((extension) => extension.path).sort(), [...extensionPaths].sort());
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
+	});
+
+	void it("declares pi-fabric from npm without a version", async () => {
+		const settings = await repoSettings();
+		assert.ok(settings.packages.includes("npm:pi-fabric"));
 	});
 });

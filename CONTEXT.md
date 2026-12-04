@@ -21,7 +21,7 @@ _Avoid_: Prompt template (not the same thing—skills are behavioral guidance, n
 
 **Overlay**:
 A repository-owned JSON config file that reconciliation installs over its target
-under `~/.pi/agent/` (e.g. `settings.json`). The repository file replaces local
+under `~/.pi/agent/` (e.g. `settings.json`) or `~/.mcporter/` (`mcporter.json`). The repository file replaces local
 preferences. The only retained runtime fields are Pi's installation `deviceId`
 and its changelog markers (`lastChangelogVersion`, `extensionChangelogVersions`)
 in `settings.json`; they are not committed.
@@ -49,12 +49,12 @@ _Avoid_: System reminder, nudge.
 
 **Compaction**:
 Replacing older session history with a summary while pi keeps the most recent
-messages as they were. `extensions/compaction.ts` has the model named in
-`compaction.json` write the summary and starts it when the agent settles with
-100K tokens in context. Each summary also carries a source anchor, the user's
-own messages quoted verbatim and rebuilt from the raw session every time, and
-`session_recall` searches the raw history for exact details the summary dropped.
-_Avoid_: Summarization (that is the summary request inside a compaction), truncation.
+messages as they were. Pi Fabric's deterministic engine writes the summary
+without a model call and starts it at the token threshold `fabric.json` sets for
+the model (100K for each `models.json` model). Each summary quotes the user's
+own messages verbatim, rebuilt from the raw session every time, and points at
+`memory.recall` and `memory.expand` for the exact details it dropped.
+_Avoid_: Summarization, truncation.
 
 **Source of Truth**:
 This repo. The desired state is declared here; `~/.pi/agent/` is the reconciled
@@ -84,11 +84,12 @@ repository-owned file as-is (no network fetch). Its web and documentation provid
 done after any change to this repo or on a fresh machine.
 - **Reminders** are static assets managed via symlink, but their *semantics*
 are behavioral (they inject messages into the LLM context).
-- **MCP servers** are declared in `mcp.json`, installed into
-`~/.pi/agent/mcp.json`, and connected by Pi's built-in MCP. Codemode is the
-model-facing tool (`codemode.mode` is `only` in `settings.json`). Pi's
-tool-search extension stays disabled. `extensions/codemode-output-cap.ts`
-caps that codemode return at 30,000 characters, or at a script's larger `max_output_tokens`, with the full-text path and the omitted range in the omission hole. The `coralbricks` provider in
+- **MCP servers** are declared in `mcporter.json`, installed into
+`~/.mcporter/mcporter.json`, and connected by mcporter through Pi Fabric.
+`fabric_exec` is the model-facing tool: `settings.json` disables Pi's built-in
+MCP, codemode, and tool-search extensions. `fabric.json` caps a `fabric_exec`
+return at 30,000 characters, with the path of the full text in the truncation
+notice. The `coralbricks` provider in
 `models.json` sends `X-Coral-Pricing: cache-optimized` on every CoralBricks request.
 - **API keys** for custom providers live outside this repo (Bitwarden). This repo
 manages *configuration*, not *credentials*.

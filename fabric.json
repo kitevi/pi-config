@@ -1,0 +1,35 @@
+{
+  "configVersion": 4,
+  "executor": {
+    "maxOutputChars": 30000
+  },
+  "mcp": {
+    "allowDynamicServers": false
+  },
+  "compaction": {
+    "tokenThresholds": {
+      "opendesign/deepseek-v4.1-flash": 100000,
+      "deploy/deepseek-ai/deepseek-v4.1-flash-1017": 100000,
+      "deeprelay/deeprelay/glm-5.4": 100000,
+      "coralbricks/deepseek-v4.1-flash-fast": 100000,
+      "coralbricks/amazon-ergo-1.0-value": 100000
+    }
+  },
+  "agents": {
+    "enabled": false
+  },
+  "mesh": {
+    "enabled": false
+  },
+  "prewalk": {
+    "enabled": false
+  },
+  "jev": {
+    "enabled": false
+  },
+  "ui": {
+    "enabled": false,
+    "widget": "hidden",
+    "showAgentToolPreview": false
+  }
+}

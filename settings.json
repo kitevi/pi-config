@@ -1,16 +1,9 @@
 {
   "extensions": [
+    "-builtin:mcp",
+    "-builtin:codemode",
     "-builtin:tool-search"
   ],
-  "defaultTools": [
-    "+codemode",
-    "+grep",
-    "+find",
-    "+ls"
-  ],
-  "codemode": {
-    "mode": "only"
-  },
   "npmCommand": [
     "npm",
     "--ignore-scripts=false",
@@ -21,6 +14,7 @@
     "git/github.com/cursor/plugins/pstack/skills/tdd"
   ],
   "packages": [
+    "npm:pi-fabric",
     "https://github.com/kitevi/piref",
     "https://github.com/kitevi/pi-nudge",
     "npm:@monotykamary/pi-tps",

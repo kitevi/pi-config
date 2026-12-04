@@ -164,8 +164,8 @@ void describe("skill guide config", () => {
 		const configured = loadSkillGuideConfig();
 
 		assert.strictEqual(configured.maxSummaryLength, 30);
-		assert.deepStrictEqual(configured.hiddenSkills, []);
-		assert.deepStrictEqual(configured.pinnedSkills, []);
+		assert.deepStrictEqual(configured.hiddenSkills, ["fabric-*"]);
+		assert.deepStrictEqual(configured.pinnedSkills, ["fabric-exec"]);
 		for (const [skill, summary] of Object.entries(configured.summaryOverrides)) {
 			assert.ok(summary.length <= 30, `${skill} summary is ${summary.length} characters`);
 			assert.notMatch(summary, /[.!?]$/, `${skill} summary should complete "use it when", not end a sentence`);
@@ -231,6 +231,20 @@ void describe("skill guide entries", () => {
 		assert.deepStrictEqual(
 			collectSkillGuideEntries(demoCommands, hidden).map((entry) => entry.command),
 			["/skill:code-review", "/skill:demo-exec"],
+		);
+	});
+
+	void it("lists fabric-exec but none of pi-fabric's other skills", () => {
+		const fabricCommands = [
+				{ name: "skill:fabric-exec", description: "Run a program.", source: "skill", sourceInfo: {} },
+				{ name: "skill:fabric-swarm", description: "Coordinate actors.", source: "skill", sourceInfo: {} },
+				{ name: "skill:code-review", description: "Review a diff.", source: "skill", sourceInfo: {} },
+			] as never[];
+		const configured = loadSkillGuideConfig();
+
+		assert.deepStrictEqual(
+			collectSkillGuideEntries(fabricCommands, configured).map((entry) => entry.command),
+			["/skill:code-review", "/skill:fabric-exec"],
 		);
 	});
 

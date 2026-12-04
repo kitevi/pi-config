@@ -1,0 +1,41 @@
+{
+  "mcpServers": {
+    "keenable": {
+      "description": "Search the live web and fetch webpage content with Keenable.",
+      "baseUrl": "https://api.keenable.ai/mcp",
+      "headers": {
+        "X-API-Key": "${KEENABLE_API_KEY}"
+      },
+      "allowedTools": [
+        "search_web_pages",
+        "fetch_page_content"
+      ]
+    },
+    "context7": {
+      "description": "Look up current library and framework documentation with Context7.",
+      "baseUrl": "https://mcp.context7.com/mcp",
+      "allowedTools": [
+        "resolve-library-id",
+        "query-docs"
+      ]
+    },
+    "browser": {
+      "description": "pi's headless browser (Lightpanda): opens pages that need JavaScript, acts on them, and returns their text, links, and wireframe screenshots.",
+      "command": "${HOME}/.cache/pi-lightpanda/lightpanda",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "LIGHTPANDA_DISABLE_TELEMETRY": "true",
+        "LIGHTPANDA_DISABLE_CORE_DUMP": "1"
+      },
+      "blockedTools": [
+        "search",
+        "classify",
+        "acceptCookies",
+        "login"
+      ]
+    }
+  },
+  "imports": []
+}

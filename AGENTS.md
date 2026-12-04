@@ -14,11 +14,11 @@ Declares the desired state of `~/.pi/agent/` for the pi coding agent; `npm run s
 
 ## Rules
 
-1. Never edit anything under `~/.pi/` to change pi configuration; edit the repo-owned source file that controls it — a missing pi setting goes into this repo's `settings.json`, never into `~/.pi/agent/settings.json`. Reconciliation rewrites the copied files (`APPEND_SYSTEM.md` and the JSON overlays), so direct edits to them are silently lost. The symlinked paths point into this repo, so an edit through them changes the repo's own file, and reconciliation deletes anything put in place of a link.
-2. Never treat `~/.pi/agent/npm/` as configuration. Packages are declared in `settings.json` (`npm:` package ids); keep sources unpinned — no npm versions, git tags, or commits.
+1. Never edit anything under `~/.pi/` or `~/.mcporter/mcporter.json` to change configuration; edit the repo-owned source file that controls it — a missing pi setting goes into this repo's `settings.json`, a Pi Fabric setting into `fabric.json`, an MCP server into `mcporter.json`, never into the installed copies. Reconciliation rewrites the copied files (`APPEND_SYSTEM.md` and the JSON overlays), so direct edits to them are silently lost. The symlinked paths point into this repo, so an edit through them changes the repo's own file, and reconciliation deletes anything put in place of a link.
+2. Never treat `~/.pi/agent/npm/`, or the `.pi/fabric/` directory Pi Fabric writes into a project (its MCP catalog cache), as configuration. Packages are declared in `settings.json` (`npm:` package ids); keep sources unpinned — no npm versions, git tags, or commits.
 3. `deviceId` (installation identity) and the changelog markers `lastChangelogVersion` and `extensionChangelogVersions` are runtime state, not configuration. Reconciliation preserves them; never commit them.
 4. `bootstrap.mjs` reconciles only declared paths, so leftovers from removed packages, renamed config, or older bootstrap versions survive setup by design; never add deletion logic for undeclared paths. The one existing exception is `~/.pi/agent/extensions/`: setup removes any symlink there whose name no longer matches a file in `extensions/`. For a large change, delete `~/.pi`, rerun setup, and reload Pi.
-5. The model-facing code-search guidance — the "Code search" section of `APPEND_SYSTEM.md`, the `code_search` tool and parameter descriptions in `extensions/code-search.ts`, and `skills/codebase-search/SKILL.md` — is tuned and validated empirically: Opus 5.5 tested it in isolated pi runs with DeepSeek Flash V4.1 across several repositories. Treat it as frozen. Do not reword, restructure, trim, or extend it while making an unrelated change; change it only when the user explicitly asks, and make that the change's whole scope.
+5. The model-facing code-search guidance in `skills/codebase-search/SKILL.md` is tuned and validated empirically: Opus 5.5 tested it in isolated pi runs with DeepSeek Flash V4.1 across several repositories. Treat it as frozen. Do not reword, restructure, trim, or extend it while making an unrelated change; change it only when the user explicitly asks, and make that the change's whole scope.
 
 ## Tooling design
 
@@ -34,23 +34,24 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 |-----------|--------------|
 | `settings.json` | overlay at `~/.pi/agent/settings.json` |
 | `APPEND_SYSTEM.md` | managed copy at `~/.pi/agent/APPEND_SYSTEM.md` |
-| `compaction.json`, `mcp.json`, `models.json` | overlay at `~/.pi/agent/` |
+| `fabric.json`, `models.json` | overlay at `~/.pi/agent/` |
+| `mcporter.json` | overlay at `~/.mcporter/mcporter.json` |
 | `extensions/*.ts`, `prompts/`, `skills/`, `reminders/`, `keybindings.json` | symlinked into `~/.pi/agent/` |
 | `bootstrap.mjs` | the reconciler that performs setup |
 
 ## Behavior that affects how you work
 
-- `settings.json` sets `codemode.mode` to `only`; MCP servers are reachable only from codemode scripts.
-- `extensions/codemode-output-cap.ts` implements the codemode return cap described in the "Codemode output" section of `APPEND_SYSTEM.md`.
+- `settings.json` declares `npm:pi-fabric` and disables Pi's built-in `mcp`, `codemode`, and `tool-search` extensions, so the model's only tool is `fabric_exec` (Pi Fabric's full-code mode; it needs Node ≥ 24): Pi's core tools are `pi.*` inside it and MCP servers `mcp.<server>.<tool>`.
+- `fabric.json` is Pi Fabric's configuration. It turns subagents, the mesh, prewalk, Jev, and the UI off, blocks MCP servers registered at runtime, and caps a program's return at `executor.maxOutputChars` (30,000; the truncation notice names the temp file that holds the full text).
+- `mcporter.json` declares the MCP servers that Fabric reaches through mcporter (`keenable`, `context7`, and the `browser` Lightpanda runs as); its empty `imports` keeps mcporter from importing the servers of Claude Code, Cursor, and other tools.
 - `coralbricks` models (`models.json`) send `X-Coral-Pricing: cache-optimized` as a provider header and record that plan's prices, with a cache-write rate equal to input plus write because the gateway reports every uncached prompt token as `cache_write_tokens` — see `docs/coralbricks.md`.
 - `opendesign` models (`models.json`) record the gateway's `context_budget` and `output_budget`, never a catalog's `context_limit` — see `docs/opendesign.md`.
 - `deploy` models (`models.json`) need `compat.supportsDeveloperRole: false` because the gateway silently ignores `developer` messages while reasoning, and they record the measured `prompt + completion` limit as `contextWindow` — see `docs/deploy.md`.
 - `deeprelay` models (`models.json`) record the catalog's `context_length` and `max_completion_tokens`, and map `thinkingLevelMap.off` to `null` because the gateway drops `reasoning_effort: "none"` — see `docs/deeprelay.md`.
-- `extensions/compaction.ts` has the model named in `compaction.json` write compaction summaries through pi's own `compact()`, falling back to the session model on any failure with a TUI-only chat entry that says why (never sent to the model, as in `extensions/skill-guide.ts`), and compacts once the agent settles with 100K tokens in context unless the run was aborted or ended in a provider error; pi keeps the last `compaction.keepRecentTokens` (`settings.json`) as they were. It caps each summary it writes, appends a source anchor of the user's own messages to it, and registers `session_recall` (callable through codemode) to search the raw history — see `docs/compaction.md`.
+- Compaction is Pi Fabric's deterministic engine: it writes the summary without a model call, quotes the user's earlier messages verbatim, and points at `memory.recall` and `memory.expand` for the raw history; pi keeps the last `compaction.keepRecentTokens` (`settings.json`) as they were. `fabric.json` starts it at 100K tokens through `compaction.tokenThresholds`, keyed `provider/id` for each `models.json` model, so a new model there needs an entry (`tests/bootstrap.test.ts` checks it); a model without one compacts at pi's own threshold.
 - `extensions/meter.ts` appends a `[pi meter: …]` line (context use, session cost, this run's turns and time) to every tool result the model sees; `METER_DISABLED_MODELS` turns it off per model.
-- `extensions/code-search.ts` adds the `code_search` tool; it runs probe without an index and downloads it on first use, never during reconciliation — see `docs/code-search.md`.
-- `skills/codebase-search` is hidden from the model (`disable-model-invocation: true`): it runs codebase-memory-mcp through its POSIX sh wrapper `scripts/cbm` only after the user types `/skill:codebase-search`, and its graph then replaces `code_search` for that session — see `docs/codebase-search.md`.
-- `extensions/lightpanda.ts` registers Lightpanda's own MCP server as `browser` once the binary is on disk, so codemode scripts call its tools as `mcp__browser__*` with Lightpanda's descriptions without a first-start `ENOENT`. It keeps `~/.cache/pi-lightpanda/lightpanda` installed and current by checking for a newer release at most once a day when a session starts, never during reconciliation. The web section of `APPEND_SYSTEM.md` tells the model when to use it instead of Keenable — see `docs/browser.md`.
+- `skills/codebase-search` is hidden from the model (`disable-model-invocation: true`): it runs codebase-memory-mcp through its POSIX sh wrapper `scripts/cbm` only after the user types `/skill:codebase-search`; every other search of code uses grep, find, and read — see `docs/codebase-search.md`.
+- `extensions/lightpanda.ts` keeps `~/.cache/pi-lightpanda/lightpanda` installed and current by checking for a newer release at most once a day when a session starts, never during reconciliation; `mcporter.json` runs it as the `browser` MCP server, so `fabric_exec` programs call its tools as `mcp.browser.*` with Lightpanda's own descriptions. A session that starts before the first download has finished gets `Unknown Fabric action: mcp.browser.goto` until it does. The web section of `APPEND_SYSTEM.md` tells the model when to use it instead of Keenable — see `docs/browser.md`.
 
 ## External references
 

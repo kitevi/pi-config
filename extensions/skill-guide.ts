@@ -26,7 +26,9 @@ const ENTRY_TYPE = "guide";
 const DEFAULT_TITLE = "Skills · when to use each";
 const DEFAULT_MAX_SUMMARY_LENGTH = 30;
 const FOOTER = ["/skill:<name> runs one", "/guide shows this again"];
-const DEFAULT_PINNED_SKILLS: string[] = [];
+// pi-fabric contributes its skill tree as one directory, so its other skills
+// cannot be unloaded; the guide hides all but the one the model may load.
+const DEFAULT_PINNED_SKILLS: string[] = ["fabric-exec"];
 
 // Layout, in terminal columns.
 const MARGIN = 1; // each side, like pi's own status lines
@@ -41,7 +43,7 @@ const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
 	title: DEFAULT_TITLE,
 	showOnStartup: true,
 	maxSummaryLength: DEFAULT_MAX_SUMMARY_LENGTH,
-	hiddenSkills: [],
+	hiddenSkills: ["fabric-*"],
 	pinnedSkills: [...DEFAULT_PINNED_SKILLS],
 	// Each summary says when to reach for the skill: a lowercase clause that
 	// completes "use it when", with no final period. Skills without one show the
@@ -132,7 +134,7 @@ export function parseSkillGuideConfig(value: unknown): SkillGuideConfig {
 		maxSummaryLength: maxSummaryLength as number,
 		summaryOverrides,
 		hiddenSkills: optionalStringArray(value["hiddenSkills"], [], "hiddenSkills"),
-		pinnedSkills: optionalStringArray(value["pinnedSkills"], DEFAULT_PINNED_SKILLS, "pinnedSkills"),
+		pinnedSkills: optionalStringArray(value["pinnedSkills"], [], "pinnedSkills"),
 	};
 }
 

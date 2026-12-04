@@ -60,7 +60,7 @@ void describe("meter formatting", () => {
 });
 
 void describe("meter extension", () => {
-	const result = { type: "tool_result", toolName: "codemode", content: [{ type: "text", text: "done" }] };
+	const result = { type: "tool_result", toolName: "fabric_exec", content: [{ type: "text", text: "done" }] };
 
 	void it("appends a reading to model-facing tool results", async () => {
 		const meter = setup();
@@ -93,7 +93,7 @@ void describe("meter extension", () => {
 		assert.notProperty(patch, "structuredContent");
 	});
 
-	void it("skips results of calls a codemode script made", async () => {
+	void it("skips results of calls a fabric_exec program made", async () => {
 		const meter = setup();
 		assert.isUndefined(await meter.emit("tool_result", { ...result, parentToolCallId: "call_1" }));
 	});

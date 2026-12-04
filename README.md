@@ -5,7 +5,7 @@ It keeps prompts/extensions/skills/reminders plus repo-managed pi config files (
 
 ## Prerequisites
 
-- **Node.js** ≥ 22.19.0 (`node --version`), pi's own floor — via Homebrew, [mise](https://mise.jdx.dev/), or [fnm](https://github.com/Schniz/fnm#installation).
+- **Node.js** ≥ 24 (`node --version`), the floor of [`pi-fabric`](https://github.com/fabric-runtime/pi-fabric); pi's own is 22.19.0 — via Homebrew, [mise](https://mise.jdx.dev/), or [fnm](https://github.com/Schniz/fnm#installation).
 - **pi** — `npm install -g @earendil-works/pi-coding-agent`, then check `pi --version`.
 
 ## Setup
@@ -28,13 +28,13 @@ npm run setup
 
 `git:github.com/kitevi/pi-nudge` sends a native desktop notification when pi settles while its terminal is unfocused. Transient settles are debounced by 10 s, and unknown focus is treated as focused, so headless sessions stay silent.
 
-## Codemode
+## Pi Fabric
 
-`settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call, and `extensions/codemode-output-cap.ts` caps the return at 30,000 characters; the "Codemode output" section of `APPEND_SYSTEM.md` describes what the model sees when a return is longer.
+`settings.json` declares `npm:pi-fabric` and disables pi's built-in MCP, codemode, and tool-search extensions, so the model reaches every tool through one tool, `fabric_exec`: pi's core tools as `pi.*` and MCP servers as `mcp.<server>.<tool>`. `fabric.json` is Pi Fabric's configuration: subagents, the mesh, prewalk, Jev, and the UI are off, and a program's return is capped at 30,000 characters, with the full text saved to a temp file that the truncation notice names. `mcporter.json` declares the MCP servers that Fabric reaches through [mcporter](https://github.com/openclaw/mcporter) (`keenable`, `context7`, and the `browser`) and installs to `~/.mcporter/mcporter.json`. In each project it runs in, Fabric writes `.pi/fabric/`, which holds an MCP catalog cache.
 
 ## Compaction
 
-`extensions/compaction.ts` has the model that `compaction.json` names (`provider` and `model`) write the compaction summary, through pi's own summarizer, and falls back to the session model when that model is unknown, unauthenticated or fails, saying why in a chat entry that is TUI-only and never reaches the model. Every summary it writes also carries a source anchor, the user's own messages quoted verbatim, and the `session_recall` tool (callable through codemode) searches the raw history for details the summary dropped. It also compacts once the agent settles with 100K tokens in context, unless the run was aborted or ended in a provider error. Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were. The spec is [`docs/compaction.md`](docs/compaction.md).
+Pi Fabric's deterministic engine does the compaction: it writes the summary without a model call, quotes the user's earlier messages verbatim, and ends it with a pointer to `memory.recall` and `memory.expand`, which `fabric_exec` programs call to search the raw history for details the summary dropped. `fabric.json` starts it at 100K tokens for each model in `models.json` (`compaction.tokenThresholds`, keyed `provider/id`); any other model compacts at pi's own threshold. Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were.
 
 ## Meter
 
@@ -42,11 +42,11 @@ npm run setup
 
 ## Code search
 
-`extensions/code-search.ts` adds the `code_search` tool, a ranked search through [probe](https://github.com/probelabs/probe) that needs no index. `skills/codebase-search` answers the same questions from a code graph built by [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), once the user starts it with `/skill:codebase-search <question>`. Both download their binary on first use, keep it current with a daily check, and never write into a repository. The web of routing between them is in the "Code search" section of `APPEND_SYSTEM.md`; the specs are [`docs/code-search.md`](docs/code-search.md) and [`docs/codebase-search.md`](docs/codebase-search.md).
+`skills/codebase-search` answers questions about a repository's code from a code graph built by [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), once the user starts it with `/skill:codebase-search <question>`. It downloads its binary on first use, keeps it current with a daily check, and never writes into a repository; the spec is [`docs/codebase-search.md`](docs/codebase-search.md). Every other search of code uses grep, find, and read.
 
 ## Browser
 
-pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MCP server, which `extensions/lightpanda.ts` registers as `browser` and keeps installed and current. Codemode scripts call its tools as `tools.mcp__browser__goto({ url })`, `tools.mcp__browser__markdown({})`, and so on; `describeNamespace("mcp__browser")` lists them. The web section of `APPEND_SYSTEM.md` says when to use it instead of Keenable or Context7. The spec is [`docs/browser.md`](docs/browser.md).
+pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MCP server, which `mcporter.json` declares as `browser` and `extensions/lightpanda.ts` keeps installed and current. `fabric_exec` programs call its tools as `mcp.browser.goto({ url })`, `mcp.browser.markdown({})`, and so on; `tools.list({ provider: "mcp", namespace: "browser" })` lists them. The web section of `APPEND_SYSTEM.md` says when to use it instead of Keenable or Context7. The spec is [`docs/browser.md`](docs/browser.md).
 
 
 
@@ -73,9 +73,9 @@ pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MC
 
 5. **Installs** JSON config files (full replacement, written atomically). If a source file is later removed from the repo, re-running setup copies the target to `<target>.bak` and then removes it:
    - `settings.json` → `~/.pi/agent/settings.json`
-   - `mcp.json` → `~/.pi/agent/mcp.json`
+   - `fabric.json` → `~/.pi/agent/fabric.json`
    - `models.json` → `~/.pi/agent/models.json`
-   - `compaction.json` → `~/.pi/agent/compaction.json`
+   - `mcporter.json` → `~/.mcporter/mcporter.json`
 
 Paths this repository does not declare are never touched. Leftovers from removed packages, renamed configuration, or earlier bootstrap versions otherwise stay on disk after setup; delete `~/.pi`, rerun setup, and reload Pi for a large configuration change (`AGENTS.md` rule 4).
 
@@ -89,20 +89,17 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `skill-guide.ts` — `/guide`, the chat index of when to use each skill (config in `DEFAULT_SKILL_GUIDE_CONFIG`)
   - `footer-veil.ts` — `Ctrl+P` veil for model info and provider usage
   - `git-editor-guard.ts` — stops git from spawning an interactive editor inside agent `bash` calls
-  - `codemode-output-cap.ts` — caps the codemode return at 30,000 characters and spills the rest to a temp file
   - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider
-  - `compaction.ts` — writes compaction summaries with the model in `compaction.json`, adds a bounded source anchor plus the `session_recall` tool, and compacts once the agent settles at ≥ 100K tokens (`SETTLE_COMPACT_TOKENS`) ([Compaction](#compaction))
   - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
-  - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
-  - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
+  - `lightpanda.ts` — keeps Lightpanda installed and current ([Browser](#browser))
 - `skills/` — pi skills; `codebase-search/` holds the graph-search skill and its `scripts/cbm` wrapper
 - `reminders/` — global reminders for `pi-system-reminders`; `hbm-companion.ts` points to the companion `.hbm.xml` when a Hibernate-mapped Java entity is read
 - `settings.json` — pi settings and the installed package list; also the repo's record of every setting
 - `keybindings.json` — unbinds the built-in commands on `Ctrl+P` so `footer-veil` can own it
-- `mcp.json` — MCP servers (see [Codemode](#codemode))
+- `fabric.json` — Pi Fabric's configuration (see [Pi Fabric](#pi-fabric) and [Compaction](#compaction))
+- `mcporter.json` — the MCP servers, installed to `~/.mcporter/mcporter.json` (see [Pi Fabric](#pi-fabric))
 - `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
-- `compaction.json` — the summary model for `compaction.ts`: `provider` and `model`
-- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), and [`compaction`](docs/compaction.md)
+- `docs/` — specs: the four provider runbooks above, [`codebase-search`](docs/codebase-search.md), and [`browser`](docs/browser.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.
@@ -115,6 +112,6 @@ Re-run `npm run setup` any time you change files in this repo or set up a new ma
 
 ## Note
 
-All JSON config files (`settings.json`, `mcp.json`, `models.json`, and `compaction.json`) are **fully replaced** on every `npm run setup`. Any local pi settings not tracked in this repo will be overwritten.
+All JSON config files (`settings.json`, `fabric.json`, `models.json`, and `mcporter.json`) are **fully replaced** on every `npm run setup`. Any local pi settings not tracked in this repo will be overwritten.
 
 If a JSON source file is removed from the repo, re-running setup backs the target up to `<target>.bak` and deletes it. `*.bak` files are gitignored.

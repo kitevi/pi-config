@@ -5,9 +5,8 @@ structural index: definitions, callers, callees, file outlines, architecture,
 and change impact, answered by
 [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) (cbm).
 It runs only when the user starts it with `/skill:codebase-search`; every other
-search of code starts with `code_search` ([`docs/code-search.md`](code-search.md)).
-This page is the spec; `skills/codebase-search/SKILL.md` is what the model
-reads.
+search of code uses grep, find, and read. This page is the spec;
+`skills/codebase-search/SKILL.md` is what the model reads.
 
 Facts about cbm below were checked against codebase-memory-mcp 0.12.1 on
 2026-11-18.
@@ -18,7 +17,6 @@ Facts about cbm below were checked against codebase-memory-mcp 0.12.1 on
 |---|---|
 | `skills/codebase-search/SKILL.md` | What the model reads: when to defer to the repository, workflow rules, commands |
 | `skills/codebase-search/scripts/cbm` | POSIX sh wrapper that installs, updates, and runs cbm |
-| `APPEND_SYSTEM.md`, section "Code search" | Precedence for every session, and the switch to the graph once the user starts the skill |
 | `extensions/skill-guide.ts` | One-line summary in the skill index |
 | `tests/codebase-search.test.ts` | Wrapper tests |
 
@@ -29,8 +27,8 @@ Facts about cbm below were checked against codebase-memory-mcp 0.12.1 on
 | Works in any repository, with no per-repository setup and nothing written into the repository or the working directory | cbm keeps indexes in its own cache and names each project after its root path; the wrapper refuses index calls that would write into the repository ([below](#nothing-written-into-the-repository)) |
 | Installs cbm on first use and keeps it current without help | `scripts/cbm` |
 | Linux, macOS, and Windows (Git Bash), on x86-64 and ARM64 | [Platforms](#platforms) |
-| A repository's own code-search tool takes precedence | `APPEND_SYSTEM.md` "Code search", skill rule 1 |
-| Runs only when the user asks for it | `disable-model-invocation: true`; `/skill:codebase-search` starts it, and `APPEND_SYSTEM.md` "Code search" keeps the rest of the session on the graph ([Routing](#routing)) |
+| A repository's own code-search tool takes precedence | Skill rule 1 |
+| Runs only when the user asks for it | `disable-model-invocation: true`; `/skill:codebase-search` starts it, and its instructions stay in the session ([Routing](#routing)) |
 | Plain POSIX sh | ShellCheck as `sh` in the tests |
 | Reconciliation stays offline | The download happens on first use, never in `bootstrap.mjs` |
 
@@ -38,24 +36,21 @@ Facts about cbm below were checked against codebase-memory-mcp 0.12.1 on
 
 1. **Repository tool.** When the repository's AGENTS.md, CLAUDE.md, or the docs
    they point to name a code-search tool, the model uses it as described and
-   leaves this skill unread, also when that tool is the repository's own
-   codebase-memory-mcp wrapper. Such a tool can pin the project name, the index
-   location, and the version that the repository's instructions rely on; the
-   skill there would build a second index under a name those instructions never
-   use. A preferred text-search command, such as `rg` over `grep`, is not a
-   code-search tool.
+   leaves this skill alone, also when the user started it and also when that
+   tool is the repository's own codebase-memory-mcp wrapper. Such a tool can pin
+   the project name, the index location, and the version that the repository's
+   instructions rely on; the skill there would build a second index under a name
+   those instructions never use. A preferred text-search command, such as `rg`
+   over `grep`, is not a code-search tool.
 2. **This skill**, once the user starts it with `/skill:codebase-search`: its
-   graph replaces `code_search` for every search of code in the rest of the
-   session, and its first tool call indexes the repository root.
-3. **`code_search`** for every other search of code
-   ([`docs/code-search.md`](code-search.md)).
-4. **grep, find, ls, and read** straight away for text rather than code
-   structure (string literals, comments such as TODOs, configuration values,
-   logs, a named file or directory), for files the index skips, and whenever the
-   wrapper fails.
+   graph answers every search of code in the rest of the session, and its first
+   tool call indexes the repository root.
+3. **grep, find, ls, and read** for every other search, and for text rather than
+   code structure (string literals, comments such as TODOs, configuration
+   values, logs, a named file or directory), for files the index skips, and
+   whenever the wrapper fails.
 
-`APPEND_SYSTEM.md` states this order for every session; rule 1 of `SKILL.md`
-repeats the first step for a model that has loaded the skill.
+Rule 1 of `SKILL.md` states the first step for a model that has loaded the skill.
 
 `disable-model-invocation: true` leaves the skill out of the skill list in the
 system prompt, so a model never loads it on its own, while
@@ -63,10 +58,7 @@ system prompt, so a model never loads it on its own, while
 the skill's instructions as the user's request. On 2026-11-19,
 `coralbricks/deepseek-v4.1-flash-fast` at thinking `max` ran the wrapper in the
 first tool call of 5 of 5 sessions started with
-`/skill:codebase-search <question>` in a Rust repository and called
-`code_search` in none. Until that day the skill was the default for every search
-of code; the measurements that shaped the shared "Code search" section are in
-[`docs/code-search.md`](code-search.md#why-the-section-reads-as-it-does).
+`/skill:codebase-search <question>` in a Rust repository.
 
 ## Wrapper contract
 
@@ -77,8 +69,8 @@ of code; the measurements that shaped the shared "Code search" section are in
   cannot provide a binary and 2 on invalid input.
 - It refuses `install`, `uninstall`, and `update` with exit 2. `install`
   writes MCP configuration for every client it detects, Pi's `mcp.json` among
-  them, which reconciliation owns; `update` replaces the binary outside the
-  store.
+  them, none of it declared by this repository; `update` replaces the binary
+  outside the store.
 - It refuses, with exit 2 and before any download, every `index_repository`
   call that could write into the repository; see
   [Nothing written into the repository](#nothing-written-into-the-repository).
@@ -204,8 +196,9 @@ such a repository.
   alone: `index_status` reports that auto-sync "watches only the
   active MCP session's project", and a CLI call runs a session-managed daemon
   that exits with the call. The skill re-indexes explicitly instead.
-- **CLI, not an MCP server.** `codemode.mode` is `only`, and the CLI reaches
-  every tool, so `mcp.json` stays as it is.
+- **CLI, not an MCP server.** The model's only tool is `fabric_exec`, and its
+  `pi.bash` reaches the CLI and every tool of it, so `mcporter.json` stays as it
+  is.
 - **Pruning.** Each release unpacks to over 300 MB; three releases took about
   880 MB on the first machine. Keeping the new release and the one before it
   bounds the store and still covers a concurrent run and a quick rollback with

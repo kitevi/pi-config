@@ -141,49 +141,87 @@ void describe("bootstrap Pi settings", () => {
 });
 
 void describe("bootstrap MCP config", () => {
-	void it("installs native mcp.json and leaves an undeclared mcporter file", async () => {
+	void it("replaces ~/.mcporter/mcporter.json wholesale and leaves the credential vault beside it", async () => {
 		const home = await mkdtemp(join(tmpdir(), "pi-config-mcp-"));
-		const agentDir = join(home, ".pi", "agent");
-		const mcporterPath = join(home, ".mcporter", "mcporter.json");
+		const mcporterDir = join(home, ".mcporter");
 
 		try {
-			await mkdir(dirname(mcporterPath), { recursive: true });
-			await writeFile(mcporterPath, "{\"kept\":true}\n");
+			await mkdir(mcporterDir, { recursive: true });
+			await writeFile(join(mcporterDir, "mcporter.json"), '{"mcpServers":{"stale":{"baseUrl":"https://example.com/mcp"}}}\n');
+			await writeFile(join(mcporterDir, "credentials.json"), '{"vault":true}\n');
 
 			await runBootstrap(home);
 
-			const installed = JSON.parse(await readFile(join(agentDir, "mcp.json"), "utf8")) as {
-				mcpServers?: { context7?: { url?: string } };
+			const installed = JSON.parse(await readFile(join(mcporterDir, "mcporter.json"), "utf8")) as {
+				mcpServers?: Record<string, unknown>;
+				imports?: unknown;
 			};
-			assert.equal(installed.mcpServers?.context7?.url, "https://mcp.context7.com/mcp");
-			assert.equal(await readFile(mcporterPath, "utf8"), "{\"kept\":true}\n");
+			const repoCopy = JSON.parse(await readFile(join(repoRoot, "mcporter.json"), "utf8")) as unknown;
+
+			assert.deepEqual(installed, repoCopy);
+			assert.deepEqual(Object.keys(installed.mcpServers ?? {}).sort(), ["browser", "context7", "keenable"]);
+			// An empty list keeps mcporter from importing the servers of Claude Code, Cursor, and other tools.
+			assert.deepEqual(installed.imports, []);
+			assert.equal(await readFile(join(mcporterDir, "credentials.json"), "utf8"), '{"vault":true}\n');
+			assert.deepEqual((await readdir(mcporterDir)).filter((name) => name.endsWith(".tmp")), []);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
 	});
 });
 
-void describe("bootstrap compaction config", () => {
-	void it("installs compaction.json and leaves no pi-vcc config behind", async () => {
-		const home = await mkdtemp(join(tmpdir(), "pi-config-compaction-"));
+void describe("bootstrap Pi Fabric config", () => {
+	void it("installs fabric.json with subagents, the mesh, prewalk, Jev, and the UI off", async () => {
+		const home = await mkdtemp(join(tmpdir(), "pi-config-fabric-"));
 
 		try {
 			await runBootstrap(home);
 
-			const agentDir = join(home, ".pi", "agent");
-			const installed = JSON.parse(await readFile(join(agentDir, "compaction.json"), "utf8")) as {
-				provider?: string;
-				model?: string;
+			const installed = JSON.parse(await readFile(join(home, ".pi", "agent", "fabric.json"), "utf8")) as {
+				configVersion?: number;
+				agents?: { enabled?: boolean };
+				mesh?: { enabled?: boolean };
+				prewalk?: { enabled?: boolean };
+				jev?: { enabled?: boolean };
+				ui?: { enabled?: boolean };
 			};
-			const repoCopy = JSON.parse(await readFile(join(repoRoot, "compaction.json"), "utf8")) as unknown;
+			const repoCopy = JSON.parse(await readFile(join(repoRoot, "fabric.json"), "utf8")) as unknown;
 
 			assert.deepEqual(installed, repoCopy);
-			assert.match(installed.provider ?? "", /\S/);
-			assert.match(installed.model ?? "", /\S/);
-			await assert.rejects(lstat(join(agentDir, "pi-vcc-config.json")), { code: "ENOENT" });
+			// Without the version, Pi Fabric migrates the file in place on its first load.
+			assert.equal(typeof installed.configVersion, "number");
+			assert.equal(installed.agents?.enabled, false);
+			assert.equal(installed.mesh?.enabled, false);
+			assert.equal(installed.prewalk?.enabled, false);
+			assert.equal(installed.jev?.enabled, false);
+			assert.equal(installed.ui?.enabled, false);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
+	});
+
+	void it("sets a compaction threshold below the context window for every model models.json declares", async () => {
+		const models = JSON.parse(await readFile(join(repoRoot, "models.json"), "utf8")) as {
+			providers?: Record<string, { models?: { id?: string; contextWindow?: number }[] }>;
+		};
+		const fabric = JSON.parse(await readFile(join(repoRoot, "fabric.json"), "utf8")) as {
+			compaction?: { tokenThresholds?: Record<string, number> };
+		};
+		const thresholds = fabric.compaction?.tokenThresholds ?? {};
+		const unset: string[] = [];
+
+		for (const [provider, { models: declared = [] }] of Object.entries(models.providers ?? {})) {
+			for (const { id = "", contextWindow = Number.POSITIVE_INFINITY } of declared) {
+				// Pi Fabric keys a threshold by provider/model; a model without one compacts at Pi's own default.
+				const threshold = thresholds[`${provider}/${id}`];
+
+				if (typeof threshold !== "number" || threshold <= 0 || threshold >= contextWindow) {
+					unset.push(`${provider}/${id}`);
+				}
+			}
+		}
+
+		assert.deepEqual(unset, []);
 	});
 });
 

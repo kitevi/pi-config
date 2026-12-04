@@ -8,11 +8,11 @@
  *
  * The line is written into the tool result when it is recorded, so it never
  * changes afterwards and the cached prompt prefix stays valid. Results of
- * calls a codemode script makes go to the script, not the model, so they get
- * no line. Pi loads this directory in name order, so codemode-output-cap.ts
- * caps a long codemode return before this file adds the line; the line never
- * ends up cut or in the cap's spill file. List `provider/id` in METER_DISABLED_MODELS to turn the meter off
- * for a model, then `/reload`.
+ * calls a `fabric_exec` program makes go to the program, not the model, so
+ * they get no line; Pi Fabric caps a long return before this file adds the
+ * line, so the line never ends up cut or in the spill file. List
+ * `provider/id` in METER_DISABLED_MODELS to turn the meter off for a model,
+ * then `/reload`.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
