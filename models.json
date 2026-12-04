@@ -120,34 +120,6 @@
             "supportsStore": false,
             "maxTokensField": "max_tokens"
           }
-        },
-        {
-          "id": "amazon-ergo-1.0-value",
-          "name": "Amazon Ergo 1.0",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "off": "none",
-            "minimal": null,
-            "low": null,
-            "medium": null,
-            "high": "high",
-            "xhigh": null,
-            "max": null
-          },
-          "input": ["text"],
-          "contextWindow": 1048576,
-          "maxTokens": 131072,
-          "cost": {
-            "input": 0.6,
-            "output": 1.8,
-            "cacheRead": 0.018,
-            "cacheWrite": 0.6
-          },
-          "compat": {
-            "supportsDeveloperRole": false,
-            "supportsStore": false,
-            "maxTokensField": "max_tokens"
-          }
         }
       ]
     }
