@@ -30,7 +30,11 @@ npm run setup
 
 ## Codemode
 
-`settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call, and `extensions/codemode-output-cap.ts` caps the return at 30,000 characters; the "Codemode output" section of `APPEND_SYSTEM.md` describes what the model sees when a return is longer. `https://github.com/kitevi/pi-codemode-only-vcc` replaces pi's summarizer (`pi-vcc-config.json`), and `extensions/settle-compact.ts` compacts once the agent settles with context use at or above 90% of the model window or 100K tokens, whichever comes first.
+`settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call, and `extensions/codemode-output-cap.ts` caps the return at 30,000 characters; the "Codemode output" section of `APPEND_SYSTEM.md` describes what the model sees when a return is longer.
+
+## Compaction
+
+`extensions/compaction.ts` has the model that `compaction.json` names (`provider` and `model`) write the compaction summary, through pi's own summarizer, and falls back to the session model when that model is unknown, unauthenticated or fails, saying why in a chat entry that is TUI-only and never reaches the model. It also compacts once the agent settles with 100K tokens in context, unless the run was aborted or ended in a provider error. Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were. The spec is [`docs/compaction.md`](docs/compaction.md).
 
 ## Meter
 
@@ -71,7 +75,7 @@ pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MC
    - `settings.json` → `~/.pi/agent/settings.json`
    - `mcp.json` → `~/.pi/agent/mcp.json`
    - `models.json` → `~/.pi/agent/models.json`
-   - `pi-vcc-config.json` → `~/.pi/agent/pi-vcc-config.json`
+   - `compaction.json` → `~/.pi/agent/compaction.json`
 
 Paths this repository does not declare are never touched. Leftovers from removed packages, renamed configuration, or earlier bootstrap versions otherwise stay on disk after setup; delete `~/.pi`, rerun setup, and reload Pi for a large configuration change (`AGENTS.md` rule 4).
 
@@ -87,7 +91,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `git-editor-guard.ts` — stops git from spawning an interactive editor inside agent `bash` calls
   - `codemode-output-cap.ts` — caps the codemode return at 30,000 characters and spills the rest to a temp file
   - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider
-  - `settle-compact.ts` — compacts once the agent settles at ≥ 90% context (`SETTLE_COMPACT_PERCENT`)
+  - `compaction.ts` — writes compaction summaries with the model in `compaction.json` and compacts once the agent settles at ≥ 100K tokens (`SETTLE_COMPACT_TOKENS`) ([Compaction](#compaction))
   - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
   - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
@@ -97,8 +101,8 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `keybindings.json` — unbinds the built-in commands on `Ctrl+P` so `footer-veil` can own it
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
 - `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
-- `pi-vcc-config.json` — lets pi-vcc own compaction
-- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), and [`browser`](docs/browser.md)
+- `compaction.json` — the summary model for `compaction.ts`: `provider` and `model`
+- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), and [`compaction`](docs/compaction.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.
@@ -111,6 +115,6 @@ Re-run `npm run setup` any time you change files in this repo or set up a new ma
 
 ## Note
 
-All JSON config files (`settings.json`, `mcp.json`, `models.json`, and `pi-vcc-config.json`) are **fully replaced** on every `npm run setup`. Any local pi settings not tracked in this repo will be overwritten.
+All JSON config files (`settings.json`, `mcp.json`, `models.json`, and `compaction.json`) are **fully replaced** on every `npm run setup`. Any local pi settings not tracked in this repo will be overwritten.
 
 If a JSON source file is removed from the repo, re-running setup backs the target up to `<target>.bak` and deletes it. `*.bak` files are gitignored.

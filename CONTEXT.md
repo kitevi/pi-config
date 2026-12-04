@@ -47,6 +47,13 @@ A message injected into the LLM context by `pi-system-reminders`,
 defined in `reminders/`.
 _Avoid_: System reminder, nudge.
 
+**Compaction**:
+Replacing older session history with a summary while pi keeps the most recent
+messages as they were. `extensions/compaction.ts` has the model named in
+`compaction.json` write the summary and starts it when the agent settles with
+100K tokens in context.
+_Avoid_: Summarization (that is the summary request inside a compaction), truncation.
+
 **Source of Truth**:
 This repo. The desired state is declared here; `~/.pi/agent/` is the reconciled
 copy.
@@ -79,10 +86,7 @@ are behavioral (they inject messages into the LLM context).
 `~/.pi/agent/mcp.json`, and connected by Pi's built-in MCP. Codemode is the
 model-facing tool (`codemode.mode` is `only` in `settings.json`). Pi's
 tool-search extension stays disabled. `extensions/codemode-output-cap.ts`
-caps that codemode return at 30,000 characters, or at a script's larger `max_output_tokens`, with the full-text path and the omitted range in the omission hole. `pi-vcc-config.json` is installed
-into `~/.pi/agent/pi-vcc-config.json` for pi-vcc, which writes compaction summaries;
-`extensions/settle-compact.ts` compacts once the agent settles with context use
-at or above 90% of the model context window. The `coralbricks` provider in
+caps that codemode return at 30,000 characters, or at a script's larger `max_output_tokens`, with the full-text path and the omitted range in the omission hole. The `coralbricks` provider in
 `models.json` sends `X-Coral-Pricing: cache-optimized` on every CoralBricks request.
 - **API keys** for custom providers live outside this repo (Bitwarden). This repo
 manages *configuration*, not *credentials*.

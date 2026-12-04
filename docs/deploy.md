@@ -56,8 +56,8 @@ probe 1048542   # 400
 
 Pi clamps each request's `maxTokens` to the room left in `contextWindow`
 (`clampMaxTokensToContext` in pi-ai), so the total limit never surfaces as a
-400 if `contextWindow` is right; overstate it and long sessions fail before
-`pi-vcc` compacts. The gateway has no separate output cap, so `maxTokens:
+400 if `contextWindow` is right; overstate it and a long run fails before
+pi's own threshold compacts. The gateway has no separate output cap, so `maxTokens:
 384000` is the checkpoint's native output limit — not the snippets' `16384` or
 `32768`, which would cut off long answers at `max` reasoning effort.
 

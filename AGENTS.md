@@ -34,7 +34,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 |-----------|--------------|
 | `settings.json` | overlay at `~/.pi/agent/settings.json` |
 | `APPEND_SYSTEM.md` | managed copy at `~/.pi/agent/APPEND_SYSTEM.md` |
-| `pi-vcc-config.json`, `mcp.json`, `models.json` | overlay at `~/.pi/agent/` |
+| `compaction.json`, `mcp.json`, `models.json` | overlay at `~/.pi/agent/` |
 | `extensions/*.ts`, `prompts/`, `skills/`, `reminders/`, `keybindings.json` | symlinked into `~/.pi/agent/` |
 | `bootstrap.mjs` | the reconciler that performs setup |
 
@@ -46,7 +46,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 - `opendesign` models (`models.json`) record the gateway's `context_budget` and `output_budget`, never a catalog's `context_limit` — see `docs/opendesign.md`.
 - `deploy` models (`models.json`) need `compat.supportsDeveloperRole: false` because the gateway silently ignores `developer` messages while reasoning, and they record the measured `prompt + completion` limit as `contextWindow` — see `docs/deploy.md`.
 - `deeprelay` models (`models.json`) record the catalog's `context_length` and `max_completion_tokens`, and map `thinkingLevelMap.off` to `null` because the gateway drops `reasoning_effort: "none"` — see `docs/deeprelay.md`.
-- `extensions/settle-compact.ts` compacts once the agent settles at 90% of the model window or 100K tokens, whichever comes first; `https://github.com/kitevi/pi-codemode-only-vcc` writes the summary without an LLM call (`pi-vcc-config.json`).
+- `extensions/compaction.ts` has the model named in `compaction.json` write compaction summaries through pi's own `compact()`, falling back to the session model on any failure with a TUI-only chat entry that says why (never sent to the model, as in `extensions/skill-guide.ts`), and compacts once the agent settles with 100K tokens in context unless the run was aborted or ended in a provider error; pi keeps the last `compaction.keepRecentTokens` (`settings.json`) as they were — see `docs/compaction.md`.
 - `extensions/meter.ts` appends a `[pi meter: …]` line (context use, session cost, this run's turns and time) to every tool result the model sees; `METER_DISABLED_MODELS` turns it off per model.
 - `extensions/code-search.ts` adds the `code_search` tool; it runs probe without an index and downloads it on first use, never during reconciliation — see `docs/code-search.md`.
 - `skills/codebase-search` is hidden from the model (`disable-model-invocation: true`): it runs codebase-memory-mcp through its POSIX sh wrapper `scripts/cbm` only after the user types `/skill:codebase-search`, and its graph then replaces `code_search` for that session — see `docs/codebase-search.md`.

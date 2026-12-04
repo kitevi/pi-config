@@ -23,7 +23,6 @@
   "packages": [
     "https://github.com/kitevi/piref",
     "https://github.com/kitevi/pi-nudge",
-    "https://github.com/kitevi/pi-codemode-only-vcc",
     "npm:@monotykamary/pi-tps",
     "npm:pi-quiet-spinner",
     "npm:@monotykamary/pi-retry",
@@ -69,6 +68,9 @@
   },
   "hideThinkingBlock": true,
   "cacheWarming": "idle",
+  "compaction": {
+    "keepRecentTokens": 20000
+  },
   "notices": {
     "cacheMisses": true,
     "cacheWarming": true,

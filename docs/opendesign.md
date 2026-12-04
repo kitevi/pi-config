@@ -34,9 +34,9 @@ curl -s https://amr-link.open-design.ai/v1/models \
 `deepseek-v4.1-flash` reports `context_limit: 1048000` but
 `context_budget: 328000`. The limit is what the model can theoretically hold;
 the budget is what this workspace may actually send. Pi sizes its context meter
-and compaction from `contextWindow`, so recording 1048000 lets a conversation
-grow to roughly 943K before `pi-vcc` compacts — three times past the point where
-the gateway starts rejecting. Record the budget.
+and compaction from `contextWindow`, so recording 1048000 lets a single run
+grow to roughly 1.03M before pi's own threshold compacts — three times past the
+point where the gateway starts rejecting. Record the budget.
 
 The same applies to output: `output_budget: 128000` is the real cap, not the
 model's nominal maximum.
