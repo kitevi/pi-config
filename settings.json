@@ -23,7 +23,7 @@
   "packages": [
     "https://github.com/kitevi/piref",
     "https://github.com/kitevi/pi-nudge",
-    "npm:@sting8k/pi-vcc",
+    "https://github.com/kitevi/pi-codemode-only-vcc",
     "npm:@monotykamary/pi-tps",
     "npm:pi-quiet-spinner",
     "npm:@monotykamary/pi-retry",

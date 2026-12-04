@@ -30,7 +30,7 @@ npm run setup
 
 ## Codemode
 
-`settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call, and `extensions/codemode-output-cap.ts` caps the return at 30,000 characters; the "Codemode output" section of `APPEND_SYSTEM.md` describes what the model sees when a return is longer. `npm:@sting8k/pi-vcc` replaces pi's summarizer (`pi-vcc-config.json`), and `extensions/settle-compact.ts` compacts once the agent settles with context use at or above 90% of the model window or 100K tokens, whichever comes first.
+`settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call, and `extensions/codemode-output-cap.ts` caps the return at 30,000 characters; the "Codemode output" section of `APPEND_SYSTEM.md` describes what the model sees when a return is longer. `https://github.com/kitevi/pi-codemode-only-vcc` replaces pi's summarizer (`pi-vcc-config.json`), and `extensions/settle-compact.ts` compacts once the agent settles with context use at or above 90% of the model window or 100K tokens, whichever comes first.
 
 ## Meter
 
