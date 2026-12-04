@@ -34,7 +34,7 @@ npm run setup
 
 ## Compaction
 
-Pi Fabric's deterministic engine does the compaction: it writes the summary without a model call, quotes the user's earlier messages verbatim, and ends it with a pointer to `memory.recall` and `memory.expand`, which `fabric_exec` programs call to search the raw history for details the summary dropped. `fabric.json` starts it at 100K tokens for each model in `models.json` (`compaction.tokenThresholds`, keyed `provider/id`); any other model compacts at pi's own threshold. Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were.
+Pi Fabric's deterministic engine does the compaction: it writes the summary without a model call, quotes the user's earlier messages verbatim, and ends it with a pointer to `memory.recall` and `memory.expand`, which `fabric_exec` programs call to search the raw history for details the summary dropped. `fabric.json` sets no compaction threshold, so every model compacts at pi's own threshold, `contextWindow - reserveTokens` (16,384 by default, set through `compaction.reserveTokens` or `compaction.modelOverrides` in pi's settings). Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were.
 
 ## Meter
 

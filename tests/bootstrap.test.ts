@@ -199,30 +199,6 @@ void describe("bootstrap Pi Fabric config", () => {
 			await rm(home, { recursive: true, force: true });
 		}
 	});
-
-	void it("sets a compaction threshold below the context window for every model models.json declares", async () => {
-		const models = JSON.parse(await readFile(join(repoRoot, "models.json"), "utf8")) as {
-			providers?: Record<string, { models?: { id?: string; contextWindow?: number }[] }>;
-		};
-		const fabric = JSON.parse(await readFile(join(repoRoot, "fabric.json"), "utf8")) as {
-			compaction?: { tokenThresholds?: Record<string, number> };
-		};
-		const thresholds = fabric.compaction?.tokenThresholds ?? {};
-		const unset: string[] = [];
-
-		for (const [provider, { models: declared = [] }] of Object.entries(models.providers ?? {})) {
-			for (const { id = "", contextWindow = Number.POSITIVE_INFINITY } of declared) {
-				// Pi Fabric keys a threshold by provider/model; a model without one compacts at Pi's own default.
-				const threshold = thresholds[`${provider}/${id}`];
-
-				if (typeof threshold !== "number" || threshold <= 0 || threshold >= contextWindow) {
-					unset.push(`${provider}/${id}`);
-				}
-			}
-		}
-
-		assert.deepEqual(unset, []);
-	});
 });
 
 void describe("bootstrap model config", () => {

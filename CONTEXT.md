@@ -50,8 +50,9 @@ _Avoid_: System reminder, nudge.
 **Compaction**:
 Replacing older session history with a summary while pi keeps the most recent
 messages as they were. Pi Fabric's deterministic engine writes the summary
-without a model call and starts it at the token threshold `fabric.json` sets for
-the model (100K for each `models.json` model). Each summary quotes the user's
+without a model call and starts when pi crosses its own threshold,
+`contextWindow - reserveTokens` (16,384 by default, because `fabric.json` sets
+no threshold). Each summary quotes the user's
 own messages verbatim, rebuilt from the raw session every time, and points at
 `memory.recall` and `memory.expand` for the exact details it dropped.
 _Avoid_: Summarization, truncation.
