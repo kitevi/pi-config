@@ -8,10 +8,12 @@ update of the previous summary and the file lists all stay pi's own.
 
 Checked on 2026-12-04 against pi 1.8.0, driving pi over RPC in an isolated
 `--agent-dir` against a local OpenAI-compatible stub with separate credentials
-for the session model and the summary model. The notice under "When the summary
+for the session model and the summary model, with the summary model up, down,
+and down together with the session model. The notice under "When the summary
 fails" was checked the same way with the extension mode forced to `tui`, so its
 entry path ran in a real pi runtime, and its drawing was checked by rendering
-the stored entry through pi's own entry component and theme.
+the stored entry through pi's own entry component and theme. Recall ran twice in
+one session to check that its own calls and results stay out of its searches.
 
 ## Configure
 
@@ -26,14 +28,16 @@ the stored entry through pi's own entry component and theme.
 ```
 
 The extension reads `compaction.json` at every compaction, so `npm run setup`
-is enough after an edit. Delete the file and the session model writes the
-summaries, as in stock pi.
+is enough after an edit. Delete the file and pi's own summarizer writes the
+summaries with the session model, as in stock pi: those checkpoints carry no
+anchor and no hard caps.
 
 Pick a model whose context window holds the history being summarized (at most
 about 80K tokens at the defaults, less once pi truncates tool results) and that
 follows a template reliably. The summary request carries no thinking level, so
 a model that reasons only when asked does not, and the session's level, which
-`extensions/max-reasoning.ts` raises to the maximum, is not passed on.
+`extensions/max-reasoning.ts` raises to the maximum, is not passed on. The same
+holds when the session model writes the summary after a fallback.
 
 ## The summary
 
@@ -59,7 +63,9 @@ Three things differ from pi's summarizer:
 - The file lists carry across compactions. Pi merges the earlier lists only
   into compactions it wrote itself; a summary from an extension is stored
   without that link, so the extension merges the newest earlier compaction's
-  `details` into the preparation.
+  `details` into the preparation. As in pi's own lists, a file modified in any
+  compaction is listed as modified only, also when it has only been read since
+  and when the list's cap cut it.
 
 ## The source anchor and recall
 
@@ -96,7 +102,15 @@ It can:
 - fetch one entry by ID, one bounded excerpt at a time, with the exact offset
   of the next page, or starting at the match when given a query;
 - apply append-only context edits, so replaced or removed text is not
-  resurrected.
+  resurrected;
+- leave its own calls and results out of the search, and the call being served,
+  which has no result yet. The model's own query would otherwise be the top hit
+  of every search, and each result repeats snippets of the real entries, so a
+  few searches for the same words would fill the eight slots with earlier
+  searches. A call counts as a search when it goes to `session_recall` directly
+  or is a codemode script whose complete record of nested calls holds only calls
+  to it. A script that merely mentions the tool, or made other calls too, stays
+  searchable.
 
 The tool is registered normally, so codemode-only mode reaches it as
 `tools.session_recall({ query })` or `tools.session_recall({ entryId })`. Pi does
@@ -120,7 +134,8 @@ cannot make the next compaction larger than the one before it. The bounds are
 constants in `extensions/compaction.ts`, not configuration.
 
 `tests/compaction.test.ts` runs 25 compactions with a deliberately lossy stub
-summary model. At compactions 1, 10, 20 and 25 the original task, a later
+summary model, once written by the configured model and once by the session model
+after a fallback. At compactions 1, 10, 20 and 25 the original task, a later
 withdrawal, a changed value and the exact error, command and path are still
 reachable, and the checkpoint is within its bounds. That shows the anchor and
 recall work, not that a given model follows them; check that against the live
@@ -169,9 +184,9 @@ fire first.
 
 ## When the summary fails
 
-Pi's summarizer compacts with the session model instead, and the chat says why
-once. The compaction still completes unless that model fails too, which is an
-ordinary compaction error that pi reports itself. A failure is any of these:
+The session model writes the checkpoint instead, through the same steps as the
+configured model: the anchor, the caps and the file lists all apply. The chat
+says why once. A failure is any of these:
 
 | Cause | The notice says |
 |---|---|
@@ -180,8 +195,22 @@ ordinary compaction error that pi reports itself. A failure is any of these:
 | the request fails (unauthenticated, rate limited, too long, offline), after the retries | `Summary by <provider>/<model> failed (<reason>)` |
 | the reply is cut off at the output limit, or has no text | the same, with pi's reason |
 
-A missing `compaction.json` is not a failure. An aborted compaction (Escape)
-is cancelled, not retried, and says nothing.
+If the session model fails too, the notice adds `; the session model failed too
+(<reason>)` and pi's own summarizer makes the last attempt, so a fault in these
+steps cannot stop a compaction. Pi's summarizer also takes over when pi has no
+session model, and straight away when `compaction.json` names the session model,
+which is not asked a second time. If that last attempt fails, it is an ordinary
+compaction error that pi reports itself.
+
+A missing `compaction.json` is not a failure: pi's own summarizer compacts, as in
+stock pi. An aborted compaction (Escape) is cancelled, not retried, and says
+nothing.
+
+| Who writes the checkpoint | Anchor and caps |
+|---|---|
+| the configured model | yes |
+| the session model, after a failure above | yes |
+| pi's own summarizer: no `compaction.json`, or the session model failed too | no, for that compaction |
 
 ### The notice
 
@@ -194,8 +223,9 @@ title and the reason under it, wrapped to the terminal's width.
 ```
 
 It is a custom session entry, `compaction-fallback`, whose data is `{ reason }`.
-The `session_before_compact` handler appends it at the moment the extension gives
-up on its own summary. That has three consequences:
+The `session_before_compact` handler appends it once the fallback attempt is
+over, so a compaction that was aborted meanwhile leaves none. That has three
+consequences:
 
 - The model never sees it. Pi builds the model's context from messages, and a
   custom entry contributes none. No request carried the notice: not the summary
@@ -215,13 +245,13 @@ mode have no UI and say nothing.
 
 Pi already reports a compaction that fails outright (a red `Error: Compaction
 failed: ...` line that the redraw does not wipe), so the extension adds nothing
-for that case.
+for that case beyond the notice, which stays above pi's error.
 
-A fallback checkpoint is written by pi's own summarizer: it gets no fresh anchor
-and no hard caps for that one compaction, and the previous anchor reaches the
-session model as part of the previous summary. The next successful extension
-compaction rebuilds the anchor from the raw session and strips any anchor that
-is still intact.
+A checkpoint that pi's own summarizer writes, because the session model failed
+too or there is no `compaction.json`, gets no fresh anchor and no hard caps for
+that one compaction, and the previous anchor reaches the model as part of the
+previous summary. The next compaction by this extension rebuilds the anchor from
+the raw session and strips any anchor that is still intact.
 
 ## Why not a subagent
 

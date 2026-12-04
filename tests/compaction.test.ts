@@ -17,6 +17,7 @@ import plugin, {
 	SUMMARY_MAX_CHARS,
 } from "../extensions/compaction.ts";
 import {
+	assistantCall,
 	assistantText,
 	compactionEntry,
 	contextEdit,
@@ -87,11 +88,23 @@ function preparation(overrides: Record<string, unknown> = {}) {
 const summarizer = { provider: "stub", id: "summarizer" };
 const goodConfig = JSON.stringify({ provider: "stub", model: "summarizer" });
 
+/** The model running the session, which writes the checkpoint when the summarizer cannot. */
+const session = { provider: "stub", id: "main" };
+const sessionConfig = JSON.stringify({ provider: "stub", model: "main" });
+const sessionSummary = "## Goal\nWritten by the session model";
+
 interface Request {
 	model: unknown;
 	context: { messages: Array<{ role: string; content: string | Array<{ text: string }> }> };
 	options: Record<string, unknown>;
 }
+
+/** A summarizer that answers with `failure`, while the session model writes a summary. */
+const summarizerFails = (failure: () => unknown) => (request: Request) =>
+	request.model === summarizer ? failure() : response(sessionSummary);
+
+/** The models a harness was asked, in order. */
+const asked = (harness: { requests: Request[] }): unknown[] => harness.requests.map((request) => request.model);
 
 /** The prompt pi sends: the user message that wraps the serialized conversation. */
 function prompt(request: Request | undefined): string {
@@ -102,6 +115,18 @@ function prompt(request: Request | undefined): string {
 /** The reason a fallback entry stores. */
 function reasonOf(entry: Appended | undefined): string {
 	return String((entry?.data as { reason?: unknown } | undefined)?.reason);
+}
+
+/** The entry IDs a search lists, in the order it ranks them. */
+function entryIds(result: string): string[] {
+	return [...result.matchAll(/^\[entry ([^,]+),/gm)].map((match) => match[1] ?? "");
+}
+
+/** The paths in a summary's two file sections. */
+function fileLists(summary: string): { read: string[]; modified: string[] } {
+	const read = /<read-files>\n([^]*?)\n<\/read-files>/.exec(summary)?.[1];
+	const modified = /<modified-files>\n([^]*?)\n<\/modified-files>/.exec(summary)?.[1];
+	return { read: read?.split("\n") ?? [], modified: modified?.split("\n") ?? [] };
 }
 
 /** Loads the extension into a stand-in for pi that records what it registers and appends. */
@@ -127,7 +152,15 @@ function loadPlugin(configPath: () => string) {
 }
 
 async function setupSummary(
-	options: { config?: string; known?: boolean; reply?: () => unknown; branchEntries?: unknown[]; mode?: string } = {},
+	options: {
+		config?: string;
+		known?: boolean;
+		reply?: (request: Request) => unknown;
+		branchEntries?: unknown[];
+		mode?: string;
+		/** `null`: pi has no session model. */
+		session?: null;
+	} = {},
 ) {
 	const dir = await mkdtemp(join(tmpdir(), "pi-config-compaction-"));
 	const configPath = join(dir, "compaction.json");
@@ -140,15 +173,19 @@ async function setupSummary(
 	const lookups: string[] = [];
 	const ctx = {
 		mode: options.mode ?? "tui",
+		model: options.session === null ? undefined : session,
 		ui: { notify: (message: string, level: string) => notices.push({ message, level }) },
 		modelRegistry: {
 			find: (provider: string, id: string) => {
 				lookups.push(`${provider}/${id}`);
-				return options.known === false ? undefined : summarizer;
+				return options.known === false
+					? undefined
+					: [summarizer, session].find((model) => model.provider === provider && model.id === id);
 			},
 			streamSimple: (model: unknown, context: Request["context"], requestOptions: Request["options"]) => {
-				requests.push({ model, context, options: requestOptions });
-				return { result: async () => (options.reply ?? (() => response("## Goal\nStricter parser")))() };
+				const request = { model, context, options: requestOptions };
+				requests.push(request);
+				return { result: async () => (options.reply ?? (() => response("## Goal\nStricter parser")))(request) };
 			},
 		},
 	};
@@ -229,7 +266,10 @@ void describe("compaction summaries", () => {
 
 	void it("falls back when either half of a split turn comes back empty", async () => {
 		const replies = [response("## Goal\nHistory"), response("")];
-		const harness = await setupSummary({ config: goodConfig, reply: () => replies.shift() });
+		const harness = await setupSummary({
+			config: goodConfig,
+			reply: (request) => (request.model === summarizer ? replies.shift() : response(sessionSummary)),
+		});
 		try {
 			const result = await harness.run({
 				preparation: preparation({
@@ -237,7 +277,10 @@ void describe("compaction summaries", () => {
 					turnPrefixMessages: [{ role: "user", content: "A turn that outgrew the budget", timestamp: 3 }],
 				}),
 			});
-			assert.isUndefined(result);
+			// The half that did come back is dropped with the other: both halves come from one model.
+			assert.deepEqual(asked(harness), [summarizer, summarizer, session, session]);
+			assert.include(result?.compaction?.summary, sessionSummary);
+			assert.notInclude(result?.compaction?.summary, "History");
 			assert.match(reasonOf(harness.entries[0]), /the model returned no summary/);
 		} finally {
 			await harness.cleanup();
@@ -297,45 +340,72 @@ void describe("compaction summaries", () => {
 		}
 	});
 
-	void describe("falls back to pi's summarizer and says why", () => {
-		const cases: Array<[string, Parameters<typeof setupSummary>[0], RegExp]> = [
-			["malformed JSON", { config: "{ not json" }, /compaction\.json: /],
-			["a missing model", { config: JSON.stringify({ provider: "stub" }) }, /must hold a "provider" and a "model" string/],
-			["blank names", { config: JSON.stringify({ provider: " ", model: "" }) }, /must hold a "provider" and a "model" string/],
-			["a config that is not an object", { config: "[]" }, /must hold a "provider" and a "model" string/],
-			["a model pi does not know", { config: goodConfig, known: false }, /names stub\/summarizer, which pi does not know/],
+	void describe("falls back to the session model and says why", () => {
+		const cases: Array<[string, Parameters<typeof setupSummary>[0], RegExp, unknown[]]> = [
+			["malformed JSON", { config: "{ not json" }, /compaction\.json: /, [session]],
+			[
+				"a missing model",
+				{ config: JSON.stringify({ provider: "stub" }) },
+				/must hold a "provider" and a "model" string/,
+				[session],
+			],
+			[
+				"blank names",
+				{ config: JSON.stringify({ provider: " ", model: "" }) },
+				/must hold a "provider" and a "model" string/,
+				[session],
+			],
+			["a config that is not an object", { config: "[]" }, /must hold a "provider" and a "model" string/, [session]],
+			["a model pi does not know", { config: goodConfig, known: false }, /names stub\/summarizer, which pi does not know/, [session]],
 			[
 				"a failed request",
-				{ config: goodConfig, reply: () => response("", "error", "invalid request") },
+				{ config: goodConfig, reply: summarizerFails(() => response("", "error", "invalid request")) },
 				/Summary by stub\/summarizer failed \(Summarization failed: invalid request\)/,
+				[summarizer, session],
 			],
 			[
 				"a reply cut off at the token cap",
-				{ config: goodConfig, reply: () => response("## Goal\nhalf", "length") },
+				{ config: goodConfig, reply: summarizerFails(() => response("## Goal\nhalf", "length")) },
 				/Summary by stub\/summarizer failed \(.*token cap/,
+				[summarizer, session],
 			],
 			[
 				"a reply with no text",
-				{ config: goodConfig, reply: () => response("") },
+				{ config: goodConfig, reply: summarizerFails(() => response("")) },
 				/Summary by stub\/summarizer failed \(Summarization failed: the model returned no summary\)/,
+				[summarizer, session],
 			],
 			[
 				"a request that throws",
 				{
 					config: goodConfig,
-					reply: () => {
+					reply: summarizerFails(() => {
 						throw new Error("socket closed");
-					},
+					}),
 				},
 				/Summary by stub\/summarizer failed \(socket closed\)/,
+				[summarizer, session],
 			],
 		];
 
-		for (const [label, options, expected] of cases) {
+		for (const [label, options, expected, models] of cases) {
 			void it(label, async () => {
-				const harness = await setupSummary(options);
+				const harness = await setupSummary({
+					reply: () => response(sessionSummary),
+					...options,
+					branchEntries: [user("u1", "Never use eval"), user("keep", "kept")],
+				});
 				try {
-					assert.isUndefined(await harness.run());
+					const result = await harness.run({ preparation: preparation({ firstKeptEntryId: "keep" }) });
+					const summary = result?.compaction?.summary ?? "";
+
+					// The session model wrote the checkpoint, through the same steps as any other.
+					assert.deepEqual(asked(harness), models);
+					assert.include(summary, sessionSummary);
+					assert.include(summary, "<modified-files>\nsrc/new.ts\n</modified-files>");
+					assert.include(summary, '<original-task entry="u1">\n> Never use eval');
+					assert.equal(result?.compaction?.firstKeptEntryId, "keep");
+
 					assert.equal(harness.entries.length, 1);
 					assert.equal(harness.entries[0]?.customType, "compaction-fallback");
 					assert.match(reasonOf(harness.entries[0]), expected);
@@ -348,6 +418,75 @@ void describe("compaction summaries", () => {
 		}
 	});
 
+	void describe("hands the compaction to pi's summarizer when the session model cannot write it", () => {
+		const failure = () => response("", "error", "invalid request");
+
+		void it("after the session model failed too, naming both failures", async () => {
+			const harness = await setupSummary({ config: goodConfig, reply: failure });
+			try {
+				assert.isUndefined(await harness.run());
+				assert.deepEqual(asked(harness), [summarizer, session]);
+				assert.deepEqual(harness.entries, [
+					{
+						customType: "compaction-fallback",
+						data: {
+							reason:
+								"Summary by stub/summarizer failed (Summarization failed: invalid request); " +
+								"the session model failed too (Summarization failed: invalid request)",
+						},
+					},
+				]);
+			} finally {
+				await harness.cleanup();
+			}
+		});
+
+		void it("without asking the session model again when it was the summary model", async () => {
+			const harness = await setupSummary({ config: sessionConfig, reply: failure });
+			try {
+				assert.isUndefined(await harness.run());
+				assert.deepEqual(asked(harness), [session]);
+				assert.equal(reasonOf(harness.entries[0]), "Summary by stub/main failed (Summarization failed: invalid request)");
+			} finally {
+				await harness.cleanup();
+			}
+		});
+
+		void it("when pi has no session model", async () => {
+			const harness = await setupSummary({ config: goodConfig, reply: failure, session: null });
+			try {
+				assert.isUndefined(await harness.run());
+				assert.deepEqual(asked(harness), [summarizer]);
+				assert.equal(reasonOf(harness.entries[0]), "Summary by stub/summarizer failed (Summarization failed: invalid request)");
+			} finally {
+				await harness.cleanup();
+			}
+		});
+
+		void it("when pi has no session model and compaction.json is unusable", async () => {
+			const harness = await setupSummary({ config: "{ not json", session: null });
+			try {
+				assert.isUndefined(await harness.run());
+				assert.deepEqual(asked(harness), []);
+				assert.match(reasonOf(harness.entries[0]), /compaction\.json: /);
+			} finally {
+				await harness.cleanup();
+			}
+		});
+	});
+
+	void it("writes with the session model, without a notice, when compaction.json names it", async () => {
+		const harness = await setupSummary({ config: sessionConfig, reply: () => response(sessionSummary) });
+		try {
+			const result = await harness.run();
+			assert.deepEqual(asked(harness), [session]);
+			assert.include(result?.compaction?.summary, sessionSummary);
+			assert.deepEqual(harness.entries, []);
+		} finally {
+			await harness.cleanup();
+		}
+	});
+
 	void it("cancels without a warning when the compaction was aborted", async () => {
 		const harness = await setupSummary({
 			config: goodConfig,
@@ -356,6 +495,39 @@ void describe("compaction summaries", () => {
 		try {
 			const controller = new AbortController();
 			controller.abort();
+			assert.deepEqual(await harness.run({ signal: controller.signal }), { cancel: true });
+			assert.deepEqual(harness.notices, []);
+			assert.deepEqual(harness.entries, []);
+		} finally {
+			await harness.cleanup();
+		}
+	});
+
+	void it("cancels without a warning when the session model's turn was aborted", async () => {
+		const controller = new AbortController();
+		const harness = await setupSummary({
+			config: goodConfig,
+			reply: (request) => {
+				if (request.model === summarizer) return response("", "error", "invalid request");
+				controller.abort();
+				return response("", "aborted");
+			},
+		});
+		try {
+			assert.deepEqual(await harness.run({ signal: controller.signal }), { cancel: true });
+			assert.deepEqual(asked(harness), [summarizer, session]);
+			assert.deepEqual(harness.notices, []);
+			assert.deepEqual(harness.entries, []);
+		} finally {
+			await harness.cleanup();
+		}
+	});
+
+	void it("cancels without a warning when it was aborted and no model could be asked", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		const harness = await setupSummary({ config: "{ not json", session: null });
+		try {
 			assert.deepEqual(await harness.run({ signal: controller.signal }), { cancel: true });
 			assert.deepEqual(harness.notices, []);
 			assert.deepEqual(harness.entries, []);
@@ -384,12 +556,12 @@ function draw(renderers: Map<string, Renderer>, data: unknown, theme: unknown = 
 }
 
 void describe("the fallback notice", () => {
-	const failing = { config: goodConfig, reply: () => response("", "error", "invalid request") };
+	const failing = { config: goodConfig, reply: summarizerFails(() => response("", "error", "invalid request")) };
 
 	void it("is a chat entry that never reaches the model", async () => {
 		const harness = await setupSummary(failing);
 		try {
-			assert.isUndefined(await harness.run());
+			assert.ok((await harness.run())?.compaction);
 			assert.deepEqual(harness.entries, [
 				{
 					customType: "compaction-fallback",
@@ -406,7 +578,7 @@ void describe("the fallback notice", () => {
 	void it.each(["rpc", "json", "print"])("is a warning notification in %s mode, where nothing draws entries", async (mode) => {
 		const harness = await setupSummary({ ...failing, mode });
 		try {
-			assert.isUndefined(await harness.run());
+			assert.ok((await harness.run())?.compaction);
 			assert.deepEqual(harness.entries, []);
 			assert.deepEqual(harness.notices, [
 				{
@@ -422,9 +594,9 @@ void describe("the fallback notice", () => {
 	void it("keeps a multi-line provider error on one line", async () => {
 		const harness = await setupSummary({
 			config: goodConfig,
-			reply: () => {
+			reply: summarizerFails(() => {
 				throw new Error("502 Bad Gateway\n\n<html>\n\tnginx</html>");
-			},
+			}),
 		});
 		try {
 			await harness.run();
@@ -708,11 +880,17 @@ void describe("source anchor", () => {
 	});
 });
 
-void describe("checkpoint bounds", () => {
+/** Who writes the checkpoint: the configured model, or the session model after a fallback. */
+const writers: Array<[string, string]> = [
+	["the configured model", goodConfig],
+	["the session model after a fallback", "{ not json"],
+];
+
+void describe.each(writers)("checkpoint bounds, written by %s", (_writer, config) => {
 	void it("caps a runaway summary while preserving its tail, file lists, and anchor", async () => {
 		const huge = "## Goal\n" + "x".repeat(100_000) + "\n## Next Steps\nKeep the parser strict";
 		const harness = await setupSummary({
-			config: goodConfig,
+			config,
 			reply: () => response(huge),
 			branchEntries: [user("u1", "Never use eval"), user("keep", "kept")],
 		});
@@ -748,7 +926,7 @@ void describe("checkpoint bounds", () => {
 	void it("caps carried file lists and keeps current paths", async () => {
 		const oldPaths = Array.from({ length: 1_000 }, (_, i) => "old/read-" + i + ".ts");
 		const harness = await setupSummary({
-			config: goodConfig,
+			config,
 			branchEntries: [compactionEntry("c1", { readFiles: oldPaths, modifiedFiles: ["old/edit.ts"] })],
 		});
 		try {
@@ -767,6 +945,55 @@ void describe("checkpoint bounds", () => {
 			assert.include(details?.readFiles ?? [], "current/read.ts");
 			assert.include(details?.modifiedFiles ?? [], "current/edit.ts");
 			assert.include(result?.compaction?.summary ?? "", "current/read.ts");
+		} finally {
+			await harness.cleanup();
+		}
+	});
+
+	void it("lists a file modified in an earlier compaction as modified only", async () => {
+		const harness = await setupSummary({
+			config,
+			branchEntries: [compactionEntry("c1", { readFiles: ["old/read.ts"], modifiedFiles: ["src/shared.ts"] })],
+		});
+		try {
+			const result = await harness.run({
+				preparation: preparation({
+					fileOps: {
+						read: new Set(["src/shared.ts", "src/parser.ts"]),
+						written: new Set<string>(),
+						edited: new Set<string>(),
+					},
+				}),
+			});
+			const compaction = result?.compaction;
+			assert.sameMembers(compaction?.details.readFiles ?? [], ["src/parser.ts", "old/read.ts"]);
+			assert.deepEqual(compaction?.details.modifiedFiles, ["src/shared.ts"]);
+			const lists = fileLists(compaction?.summary ?? "");
+			assert.sameMembers(lists.read, ["src/parser.ts", "old/read.ts"]);
+			assert.deepEqual(lists.modified, ["src/shared.ts"]);
+		} finally {
+			await harness.cleanup();
+		}
+	});
+
+	void it("keeps such a file out of the read list when the cap cut it from the modified list", async () => {
+		const written = Array.from({ length: 200 }, (_, i) => "gen/file-" + String(i).padStart(3, "0") + ".ts");
+		const harness = await setupSummary({
+			config,
+			branchEntries: [compactionEntry("c1", { readFiles: [], modifiedFiles: ["zz/shared.ts"] })],
+		});
+		try {
+			const result = await harness.run({
+				preparation: preparation({
+					fileOps: { read: new Set(["zz/shared.ts"]), written: new Set(written), edited: new Set<string>() },
+				}),
+			});
+			const details = result?.compaction?.details;
+			assert.deepEqual(details?.modifiedFiles, written);
+			assert.deepEqual(details?.readFiles, []);
+			const lists = fileLists(result?.compaction?.summary ?? "");
+			assert.notInclude(lists.modified, "zz/shared.ts");
+			assert.notInclude(lists.read, "zz/shared.ts");
 		} finally {
 			await harness.cleanup();
 		}
@@ -843,6 +1070,127 @@ void describe("session_recall", () => {
 		assert.equal(recallSession(entries, { query: "remove me" }), "No matches; try fewer or different words.");
 	});
 
+	void describe("leaves its own calls and results out of the search", () => {
+		const query = "staging port";
+		const script = "return await tools.session_recall({ query: " + JSON.stringify(query) + " });";
+		const history = () => [
+			user("u-original", "Original task: port the parser. The staging port is 43117."),
+			assistantText("a-start", "Working on it."),
+			user("u-change", "Change of plan: the staging port is now 43118."),
+			assistantText("a-config", "Updated the staging port in config."),
+		];
+		const real = ["u-original", "u-change", "a-config"];
+		const searched = (callId: string) => ({
+			complete: true,
+			calls: [{ id: callId + "/1", name: "session_recall", arguments: { query }, status: "ok" }],
+		});
+
+		void it("skips a direct call and its result", () => {
+			const entries = [
+				...history(),
+				assistantCall("call-1", "c1", "session_recall", { query }),
+				toolResult("res-1", "[entry u-original, user, score 3.1]\nThe staging port is 43117.", {
+					toolCallId: "c1",
+					toolName: "session_recall",
+				}),
+			];
+			assert.sameMembers(entryIds(recallSession(entries, { query })), real);
+			assert.throws(() => recallSession(entries, { entryId: "res-1" }), /no message entry/);
+		});
+
+		void it("skips a codemode script that only searched, and its result", () => {
+			const entries = [
+				...history(),
+				assistantCall("call-1", "c1", "codemode", { code: script }),
+				toolResult("res-1", "The staging port is 43117.", {
+					toolCallId: "c1",
+					toolName: "codemode",
+					nestedCalls: searched("c1"),
+				}),
+			];
+			assert.sameMembers(entryIds(recallSession(entries, { query })), real);
+		});
+
+		void it("skips the call being served, which has no result yet", () => {
+			const entries = [...history(), assistantCall("call-1", "c1", "codemode", { code: script })];
+			assert.sameMembers(entryIds(recallSession(entries, { query })), real);
+		});
+
+		void it("is not crowded out by its own earlier searches", () => {
+			let branch = history();
+			for (let round = 1; round <= 6; round++) {
+				const callId = "c" + round;
+				branch = [...branch, assistantCall("call-" + round, callId, "codemode", { code: script })];
+				const result = recallSession(branch, { query });
+				assert.sameMembers(entryIds(result), real, "search " + round);
+				branch = [
+					...branch,
+					toolResult("res-" + round, result, { toolCallId: callId, toolName: "codemode", nestedCalls: searched(callId) }),
+					assistantText("said-" + round, "Thinking it over."),
+				];
+			}
+		});
+
+		void it("keeps a script that merely mentions session_recall", () => {
+			const command = "rg session_recall extensions";
+			const entries = [
+				user("u-ask", "Why does session_recall return stale results?"),
+				assistantCall("call-1", "c1", "codemode", { code: "return await tools.bash({ command: " + JSON.stringify(command) + " });" }),
+				toolResult("res-1", "extensions/compaction.ts: registerTool", {
+					toolCallId: "c1",
+					toolName: "codemode",
+					nestedCalls: { complete: true, calls: [{ id: "c1/1", name: "bash", arguments: { command }, status: "ok" }] },
+				}),
+			];
+			assert.sameMembers(entryIds(recallSession(entries, { query: "session_recall" })), ["u-ask", "call-1", "res-1"]);
+		});
+
+		void it("keeps the other calls of a script that also searched", () => {
+			const entries = [
+				...history(),
+				assistantCall("call-1", "c1", "codemode", { code: "search, then run the tests" }),
+				toolResult("res-1", "done", {
+					toolCallId: "c1",
+					toolName: "codemode",
+					nestedCalls: {
+						complete: true,
+						calls: [
+							{ id: "c1/1", name: "session_recall", arguments: { query }, status: "ok" },
+							{ id: "c1/2", name: "bash", arguments: { command: "npm test -- --runInBand" }, status: "error", error: "EADDRINUSE" },
+						],
+					},
+				}),
+			];
+			assert.deepEqual(entryIds(recallSession(entries, { query: "runInBand" })), ["res-1"]);
+			const text = recallSession(entries, { entryId: "res-1" });
+			assert.include(text, "Nested tool call: bash");
+			assert.notInclude(text, "session_recall");
+		});
+
+		void it("does not take an incomplete record of nested calls for a search", () => {
+			const entries = [
+				...history(),
+				assistantCall("call-1", "c1", "codemode", { code: "search, and maybe more" }),
+				toolResult("res-1", "The staging port is 43117.", {
+					toolCallId: "c1",
+					toolName: "codemode",
+					nestedCalls: { ...searched("c1"), complete: false },
+				}),
+			];
+			assert.include(entryIds(recallSession(entries, { query })), "res-1");
+		});
+
+		void it("does not take a call for unanswered when a context edit removed its result", () => {
+			const entries = [
+				user("u-ask", "Run the suite"),
+				assistantCall("call-1", "c1", "codemode", { code: "return await tools.bash({ command: \"npm test -- --runInBand\" });" }),
+				toolResult("res-1", "ok", { toolCallId: "c1", toolName: "codemode" }),
+				contextEdit("e1", "res-1", null),
+			];
+			assert.deepEqual(entryIds(recallSession(entries, { query: "runInBand" })), ["call-1"]);
+		});
+	});
+
 	void it("rejects missing arguments and unknown entry IDs", () => {
 		assert.throws(() => recallSession([], {}), /needs a query or an entryId/);
 		assert.throws(() => recallSession([], { entryId: "missing" }), /no message entry/);
@@ -862,12 +1210,12 @@ void describe("session_recall", () => {
 	});
 });
 
-void describe("repeated compaction", () => {
+void describe.each(writers)("repeated compaction, written by %s", (_writer, config) => {
 	void it("keeps source-backed constraints and recall through 25 compactions", async () => {
 		let compactions = 0;
 		// Deliberately lossy: only the anchor can carry the details forward.
 		const harness = await setupSummary({
-			config: goodConfig,
+			config,
 			reply: () => response("## Goal\nLossy summary " + compactions + "\n## Progress\nStill working"),
 		});
 		try {

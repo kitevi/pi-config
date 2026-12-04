@@ -8,10 +8,12 @@
  *    The extension hands pi's preparation to pi's own `compact()`, so pi still
  *    picks the cut point (`compaction.keepRecentTokens` in settings.json),
  *    writes the structured summary, updates the previous one, summarizes a
- *    split turn and lists the files touched. Pi's summarizer takes over when
- *    the file is absent, and takes over with a notice in the chat when it is
- *    unusable, the model is unknown, or the request fails, so a summary model
- *    that is down does not stop a compaction.
+ *    split turn and lists the files touched. When the file is unusable, the
+ *    model is unknown, or the request fails, the session model writes the
+ *    summary through the same steps, with a notice in the chat. Pi's own
+ *    summarizer takes over when the file is absent, and as the last resort
+ *    when the session model fails too, so a summary model that is down, or a
+ *    fault in these steps, does not stop a compaction.
  * 2. Compaction starts when the agent settles with SETTLE_COMPACT_TOKENS or
  *    more in context, so it lands between tasks instead of in the middle of
  *    one. A run that was aborted or ended in a provider error, and a run with
@@ -20,9 +22,9 @@
  *    when a single task outgrows the remaining headroom.
  * 3. Every checkpoint also carries a bounded source anchor rebuilt from the
  *    raw user messages, and the `session_recall` tool searches the raw branch
- *    for exact details that a summary dropped. The anchor is not part of the
- *    previous summary the model updates, so repeated compactions do not
- *    rewrite it.
+ *    for exact details that a summary dropped, leaving its own calls and
+ *    results out of the search. The anchor is not part of the previous summary
+ *    the model updates, so repeated compactions do not rewrite it.
  *
  * Every compaction reaches the summary hook, whether it comes from `/compact`,
  * the settle rule above, pi's threshold, or overflow recovery.
@@ -57,8 +59,9 @@
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { AssistantMessageEventStream, Model } from "@earendil-works/pi-ai";
 import type {
+	CompactionResult,
 	ExtensionAPI,
 	ExtensionContext,
 	FileOperations,
@@ -83,6 +86,9 @@ const FILE_LIST_MAX_CHARS = 4_000;
 const RECALL_SEARCH_RESULTS = 8;
 const RECALL_SNIPPET_CHARS = 240;
 const RECALL_QUERY_CONTEXT_CHARS = 200;
+
+/** The tool this extension registers, and the name under which the session records calls to it. */
+const RECALL_TOOL = "session_recall";
 
 const ANCHOR_OPEN = "<pi-compaction-anchor>";
 const ANCHOR_CLOSE = "</pi-compaction-anchor>";
@@ -122,6 +128,7 @@ type MessageRecord = {
 	role?: unknown;
 	content?: unknown;
 	toolName?: unknown;
+	toolCallId?: unknown;
 	nestedCalls?: unknown;
 };
 
@@ -202,21 +209,26 @@ function nestedCallsOf(message: MessageRecord): Record<string, unknown>[] {
 		: [];
 }
 
-/** Text a raw message contributes to the recall index, including tool-call metadata. */
-function messageSearchText(message: MessageRecord): string {
+/**
+ * Text a raw message contributes to the recall index, including tool-call
+ * metadata, except for the tool calls `skipCall` names and the nested calls
+ * that went to `session_recall`.
+ */
+function messageSearchText(message: MessageRecord, skipCall: (call: Record<string, unknown>) => boolean): string {
 	const parts: string[] = [];
 	const text = textOfContent(message.content);
 	if (text) parts.push(text);
 
 	if (message.role === "assistant") {
 		for (const block of contentBlocks(message.content)) {
-			if (block["type"] !== "toolCall") continue;
+			if (block["type"] !== "toolCall" || skipCall(block)) continue;
 			const name = typeof block["name"] === "string" ? block["name"] : "tool";
 			parts.push(`Tool call: ${name}(${shortJson(block["arguments"])})`);
 		}
 	} else if (message.role === "toolResult") {
 		if (typeof message.toolName === "string") parts.push(`Tool: ${message.toolName}`);
 		for (const call of nestedCallsOf(message)) {
+			if (call["name"] === RECALL_TOOL) continue;
 			const name = typeof call["name"] === "string" ? call["name"] : "tool";
 			const args =
 				call["arguments"] === undefined
@@ -387,29 +399,74 @@ function capPaths(paths: readonly string[]): string[] {
 /**
  * Pi sorts the lists it stores alphabetically, so a cut would keep the first
  * paths alphabetically. Putting this compaction's own paths first keeps them.
+ * As in pi's own lists, a file modified in any compaction is listed as modified
+ * only, also when the cap cut it from that list.
  */
 function capCompactionDetails(
 	details: unknown,
 	current: FileOperations,
 ): { readFiles: string[]; modifiedFiles: string[] } {
 	const carried = detailsOf(details);
-	const currentModified = [...current.written, ...current.edited];
-	const modifiedSet = new Set(currentModified);
-	const currentRead = [...current.read].filter((path) => !modifiedSet.has(path));
+	const modified = [...current.written, ...current.edited, ...carried.modifiedFiles];
+	const modifiedSet = new Set(modified);
 	return {
-		readFiles: capPaths([...currentRead, ...carried.readFiles]),
-		modifiedFiles: capPaths([...currentModified, ...carried.modifiedFiles]),
+		readFiles: capPaths([...current.read, ...carried.readFiles].filter((path) => !modifiedSet.has(path))),
+		modifiedFiles: capPaths(modified),
 	};
 }
 
+/**
+ * A result whose every call went to `session_recall`: a direct call, or a
+ * codemode script that made no other call.
+ */
+function isRecallResult(message: MessageRecord): boolean {
+	if (message.toolName === RECALL_TOOL) return true;
+	const record = message.nestedCalls;
+	// An incomplete record dropped calls or arguments, so it cannot show that every call was a recall.
+	if (typeof record !== "object" || record === null || (record as { complete?: unknown }).complete !== true) return false;
+	const calls = nestedCallsOf(message);
+	return calls.length > 0 && calls.every((call) => call["name"] === RECALL_TOOL);
+}
+
+/**
+ * Which tool calls have a result on the branch, and which of those went only to
+ * `session_recall`. Read from the raw entries: a context edit that replaces a
+ * result does not leave its call unanswered.
+ */
+function callLedger(branchEntries: readonly SessionEntry[]): { answered: Set<string>; recalls: Set<string> } {
+	const answered = new Set<string>();
+	const recalls = new Set<string>();
+	for (const entry of branchEntries) {
+		if (entry.type !== "message") continue;
+		const message = entry.message as unknown as MessageRecord;
+		if (message.role !== "toolResult" || typeof message.toolCallId !== "string") continue;
+		answered.add(message.toolCallId);
+		if (isRecallResult(message)) recalls.add(message.toolCallId);
+	}
+	return { answered, recalls };
+}
+
+/**
+ * The raw messages a search covers. Recall's own traffic is not among them: the
+ * call that carries the query always matches it, and every result repeats
+ * snippets of the real entries, so a few searches for the same words would fill
+ * the eight slots with earlier searches. Left out are the `session_recall`
+ * calls and their results, and any call still waiting for its result, which is
+ * the call being served.
+ */
 function indexedEntries(branchEntries: readonly SessionEntry[]): IndexedEntry[] {
 	const edits = latestContextEdits(branchEntries);
+	const { answered, recalls } = callLedger(branchEntries);
+	const leftOut = (call: Record<string, unknown>): boolean => {
+		const id = call["id"];
+		return call["name"] === RECALL_TOOL || (typeof id === "string" && (recalls.has(id) || !answered.has(id)));
+	};
 	const entries: IndexedEntry[] = [];
 	for (const entry of branchEntries) {
 		if (entry.type !== "message") continue;
 		const message = effectiveMessage(entry, edits);
-		if (!message) continue;
-		const text = messageSearchText(message);
+		if (!message || (message.role === "toolResult" && isRecallResult(message))) continue;
+		const text = messageSearchText(message, leftOut);
 		if (!text) continue;
 		entries.push({ id: entry.id, role: typeof message.role === "string" ? message.role : "unknown", text, lower: text.toLowerCase() });
 	}
@@ -617,13 +674,66 @@ function fallbackComponent(reason: string, theme: NoticeTheme): Component {
 }
 
 /**
- * Tells the user why pi's summarizer wrote this compaction's summary: a chat
- * entry in the TUI, a warning in any other mode that has a UI.
+ * Tells the user why the session model, not the summary model, writes this
+ * compaction's summary: a chat entry in the TUI, a warning in any other mode
+ * that has a UI.
  */
 function reportFallback(pi: ExtensionAPI, ctx: ExtensionContext, reason: string): void {
 	const text = reason.replace(/\s+/g, " ").trim();
 	if (ctx.mode === "tui") pi.appendEntry<Fallback>(FALLBACK_ENTRY, { reason: text });
 	else ctx.ui.notify(`${text}; compacting with the session model.`, "warning");
+}
+
+/** The model `compaction.json` names, or why it cannot write the summary. `undefined`: there is no compaction.json. */
+type Configured = { model: Model<any>; name: string } | { reason: string };
+
+async function configuredModel(ctx: ExtensionContext, path: string): Promise<Configured | undefined> {
+	let configured: SummaryModel | undefined;
+	try {
+		configured = await readSummaryModel(path);
+	} catch (error) {
+		return { reason: messageOf(error) };
+	}
+	if (!configured) return undefined;
+	const name = `${configured.provider}/${configured.model}`;
+	const model = ctx.modelRegistry.find(configured.provider, configured.model);
+	return model ? { model, name } : { reason: `compaction.json names ${name}, which pi does not know` };
+}
+
+const sameModel = (a: Model<any>, b: Model<any>): boolean => a.provider === b.provider && a.id === b.id;
+
+/**
+ * A checkpoint the way this extension writes one: pi's summary by `model`, the
+ * earlier file lists merged in, everything capped, and a fresh source anchor
+ * appended. Throws when the request fails or the compaction was aborted.
+ */
+async function checkpoint(event: SessionBeforeCompactEvent, ctx: ExtensionContext, model: Model<any>): Promise<CompactionResult> {
+	// Pi updates the previous summary, so the model must not see (and rewrite) its anchor.
+	const { previousSummary, ...rest } = withEarlierFiles(event);
+	const previous = stripAnchor(previousSummary ?? "");
+	const preparation = previous ? { ...rest, previousSummary: previous } : rest;
+
+	// No key or headers: the registry authenticates the request itself, as it does for a prompt.
+	const result = await compact(
+		preparation,
+		model,
+		undefined,
+		undefined,
+		event.customInstructions,
+		event.signal,
+		undefined,
+		(requested, context, options) => requireText(ctx.modelRegistry.streamSimple(requested, context, options)),
+		undefined,
+		SUMMARY_RETRY,
+	);
+	event.signal.throwIfAborted();
+
+	const split = splitFileSuffix(result.summary, result.details);
+	const details = capCompactionDetails(result.details, event.preparation.fileOps);
+	const fileSuffix = split.recognized ? formatFileOperations(details.readFiles, details.modifiedFiles) : "";
+	const body = capMiddle(split.body, SUMMARY_MAX_CHARS - fileSuffix.length, SUMMARY_TRUNCATED);
+	const anchor = buildAnchor(event.branchEntries, event.preparation.firstKeptEntryId);
+	return { ...result, summary: `${body}${fileSuffix}\n\n${anchor}`, details };
 }
 
 export default function compaction(
@@ -636,7 +746,7 @@ export default function compaction(
 	});
 
 	pi.registerTool({
-		name: "session_recall",
+		name: RECALL_TOOL,
 		label: "Session recall",
 		description:
 			"Search this session's raw history, including messages folded by compaction, or fetch a bounded excerpt by entry ID. " +
@@ -658,55 +768,39 @@ export default function compaction(
 	});
 
 	pi.on("session_before_compact", async (event, ctx) => {
-		// Returning nothing hands the compaction to pi's own summarizer.
-		const fallback = (reason: string): undefined => {
-			reportFallback(pi, ctx, reason);
-			return undefined;
-		};
-
-		let configured: SummaryModel | undefined;
-		try {
-			configured = await readSummaryModel(configPath());
-		} catch (error) {
-			return fallback(messageOf(error));
-		}
+		const configured = await configuredModel(ctx, configPath());
+		// Without compaction.json pi's own summarizer compacts, as in stock pi.
 		if (!configured) return undefined;
 
-		const name = `${configured.provider}/${configured.model}`;
-		const model = ctx.modelRegistry.find(configured.provider, configured.model);
-		if (!model) return fallback(`compaction.json names ${name}, which pi does not know`);
-
-		try {
-			// Pi updates the previous summary, so the model must not see (and rewrite) its anchor.
-			const { previousSummary, ...rest } = withEarlierFiles(event);
-			const previous = stripAnchor(previousSummary ?? "");
-			const preparation = previous ? { ...rest, previousSummary: previous } : rest;
-
-			// No key or headers: the registry authenticates the request itself, as it does for a prompt.
-			const result = await compact(
-				preparation,
-				model,
-				undefined,
-				undefined,
-				event.customInstructions,
-				event.signal,
-				undefined,
-				(requested, context, options) => requireText(ctx.modelRegistry.streamSimple(requested, context, options)),
-				undefined,
-				SUMMARY_RETRY,
-			);
-			if (event.signal.aborted) return { cancel: true };
-
-			const split = splitFileSuffix(result.summary, result.details);
-			const details = capCompactionDetails(result.details, event.preparation.fileOps);
-			const fileSuffix = split.recognized ? formatFileOperations(details.readFiles, details.modifiedFiles) : "";
-			const body = capMiddle(split.body, SUMMARY_MAX_CHARS - fileSuffix.length, SUMMARY_TRUNCATED);
-			const anchor = buildAnchor(event.branchEntries, event.preparation.firstKeptEntryId);
-			return { compaction: { ...result, summary: `${body}${fileSuffix}\n\n${anchor}`, details } };
-		} catch (error) {
-			if (event.signal.aborted) return { cancel: true };
-			return fallback(`Summary by ${name} failed (${messageOf(error)})`);
+		let reason: string;
+		if ("reason" in configured) {
+			reason = configured.reason;
+		} else {
+			try {
+				return { compaction: await checkpoint(event, ctx, configured.model) };
+			} catch (error) {
+				if (event.signal.aborted) return { cancel: true };
+				reason = `Summary by ${configured.name} failed (${messageOf(error)})`;
+			}
 		}
+
+		// The session model writes the checkpoint instead, through the same steps, so that a fallback keeps
+		// the anchor and the caps. It is not asked again when it is the model that just failed. If it fails
+		// too, pi's own summarizer makes the last attempt: nothing in these steps can stop a compaction.
+		const session = ctx.model;
+		let compaction: CompactionResult | undefined;
+		if (session && !("model" in configured && sameModel(session, configured.model))) {
+			try {
+				compaction = await checkpoint(event, ctx, session);
+			} catch (error) {
+				if (event.signal.aborted) return { cancel: true };
+				reason += `; the session model failed too (${messageOf(error)})`;
+			}
+		}
+		// The notice comes last, so a cancelled compaction leaves none behind.
+		if (event.signal.aborted) return { cancel: true };
+		reportFallback(pi, ctx, reason);
+		return compaction ? { compaction } : undefined;
 	});
 
 	pi.on("agent_settled", (event, ctx) => {

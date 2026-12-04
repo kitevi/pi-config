@@ -14,6 +14,16 @@ export function assistantText(id: string, text: string): SessionEntry {
 	return messageEntry(id, { role: "assistant", content: [{ type: "text", text }], timestamp: 1 });
 }
 
+/** An assistant message whose only content is one tool call, as pi records it. */
+export function assistantCall(id: string, callId: string, name: string, args: unknown): SessionEntry {
+	return messageEntry(id, {
+		role: "assistant",
+		content: [{ type: "toolCall", id: callId, name, arguments: args }],
+		stopReason: "toolUse",
+		timestamp: 1,
+	});
+}
+
 export function toolResult(id: string, text: string, extra: Record<string, unknown> = {}): SessionEntry {
 	return messageEntry(id, {
 		role: "toolResult",
