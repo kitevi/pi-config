@@ -14,14 +14,30 @@
             "off": "none",
             "minimal": "minimal",
             "low": "low",
-            "medium": null,
+            "medium": "medium",
             "high": "high",
-            "xhigh": null,
+            "xhigh": "xhigh",
             "max": "max"
           },
           "input": ["text", "image"],
           "contextWindow": 328000,
           "maxTokens": 128000,
+          "compat": {
+            "thinkingFormat": "openrouter"
+          }
+        },
+        {
+          "id": "minimax-m4",
+          "name": "MiniMax M4",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null,
+            "xhigh": "xhigh",
+            "max": "max"
+          },
+          "input": ["text"],
+          "contextWindow": 232000,
+          "maxTokens": 32000,
           "compat": {
             "thinkingFormat": "openrouter"
           }

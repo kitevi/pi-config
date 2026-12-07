@@ -43,11 +43,13 @@ model's nominal maximum.
 
 ## Reasoning
 
-`deepseek-v4.1-flash` reasons by default. The gateway accepts
-`reasoning_effort` values `none`, `minimal`, `low`, `high`, and `max` (all HTTP
-200, with `none` producing zero `reasoning_tokens`). `medium` and `xhigh` are
-untested and stay `null` in `thinkingLevelMap`, which makes pi clamp those
-levels to the nearest supported one.
+`deepseek-v4.1-flash` reasons by default. The gateway accepts every level —
+`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` — both as
+`reasoning_effort` and in the `reasoning: {effort}` body pi sends for this
+format (all HTTP 200, with `none` producing no `reasoning_tokens`; an unknown
+effort returns 400). `thinkingLevelMap` therefore maps each level to itself. A
+`null` entry, or a missing `xhigh` or `max` entry, makes pi clamp that level
+to the nearest supported one instead.
 
 Stream deltas carry `reasoning` and `reasoning_details`, and usage reports
 `completion_tokens_details.reasoning_tokens` — the OpenRouter shape. Hence:
@@ -64,6 +66,18 @@ pi 1.6.0 that flag would change nothing here anyway: pi sends a reasoning
 model's system prompt as `developer` only to OpenAI and as `system` to every
 other host, this gateway included. Do not add compat flags without that kind of
 probe.
+
+## MiniMax M4 (`minimax-m4`)
+
+Text-only; `context_budget: 232000`, `output_budget: 32000` (`context_limit`
+1000000 is not recorded). `reasoning_effort: "none"` returns HTTP 400
+`upstream_error`, so `thinkingLevelMap.off` is `null` (pi clamps "off" to the
+lowest accepted level); `minimal` through `max` all return 200, and `xhigh`
+and `max` are mapped explicitly because pi treats those two as unsupported
+unless the map names them. The model decides for itself whether to emit
+reasoning, in the OpenRouter shape, hence the same `thinkingFormat`.
+`developer` messages return 200. Gateway `cost` is the tier label `medium`, so no
+`cost` is recorded.
 
 ## Do not copy catalog numbers
 
