@@ -67,17 +67,34 @@ model's system prompt as `developer` only to OpenAI and as `system` to every
 other host, this gateway included. Do not add compat flags without that kind of
 probe.
 
-## MiniMax M4 (`minimax-m4`)
+## Claude Haiku 5.5 (`claude-haiku-5.5`)
 
-Text-only; `context_budget: 232000`, `output_budget: 32000` (`context_limit`
-1000000 is not recorded). `reasoning_effort: "none"` returns HTTP 400
-`upstream_error`, so `thinkingLevelMap.off` is `null` (pi clamps "off" to the
-lowest accepted level); `minimal` through `max` all return 200, and `xhigh`
-and `max` are mapped explicitly because pi treats those two as unsupported
-unless the map names them. The model decides for itself whether to emit
-reasoning, in the OpenRouter shape, hence the same `thinkingFormat`.
-`developer` messages return 200. Gateway `cost` is the tier label `medium`, so no
-`cost` is recorded.
+`context_budget: 228000`, `output_budget: 128000` (`context_limit` 1000000 is not
+recorded). The gateway lists `text+image+file`; pi's `input` accepts only `text`
+and `image`, and a request carrying a real screenshot was answered from the
+image's content, so the entry records those two.
+
+Thinking engages only from `medium` up: `none`, `minimal`, and `low` all return
+200 with no reasoning content at all, while `medium` through `max` stream it in
+the OpenRouter shape (`reasoning` deltas plus `reasoning_details` carrying an
+Anthropic `signature`), hence the same `thinkingFormat`. The levels below
+`medium` are still what the gateway accepts, so this model is unlike DeepSeek in
+one way that matters when probing it: an unknown effort such as `"bogus"` returns
+200 and reasons anyway. A status code proves nothing here — watch the stream for
+reasoning deltas instead.
+
+`minimal` maps to `null` (hidden) because the gateway's `minimal` produces no
+reasoning and pi's own Anthropic catalog hides that level for this model; pi then
+clamps a `minimal` request up to `low`. `off` maps to `none`, which the gateway
+accepts, and `xhigh` and `max` are named explicitly because pi offers those two
+only when the map gives them a string. Usage does not break thinking out:
+`completion_tokens_details.reasoning_tokens` is absent and those tokens count
+inside `completion_tokens`, so pi shows no separate reasoning count.
+
+`developer` messages return 200, and an assistant message replayed without
+reasoning returns 200, so neither `supportsDeveloperRole` nor
+`requiresReasoningContentOnAssistantMessages` is set. Gateway `cost` is the tier
+label `low`, so no `cost` is recorded.
 
 ## Do not copy catalog numbers
 
