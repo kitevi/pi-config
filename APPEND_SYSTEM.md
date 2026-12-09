@@ -12,6 +12,16 @@
 
 Write the script in plain JavaScript. Pi does not transpile it, so TypeScript syntax fails at parse time (`const files: Record<string, string> = {}`, `x as any`, `new Map<string, number>()`).
 
+Open every script with a goal line, so a compaction summary records why it ran and not only which calls it made:
+
+```js
+// @goal: Count failing tests under src/
+```
+
+- Put it in the comment block that opens the script, above the first line of code. Blank lines are skipped, and a goal further down is not read.
+- Keep `// @options:` as the first line when you use it: Pi rejects it anywhere else, so the goal goes after it.
+- One line, under 120 characters, naming the outcome you want rather than the calls you make.
+
 `await` every tool call. An unawaited call is a Promise, so its fields read as `undefined` instead of the tool's result.
 
 Keep the quoting shallow. The script reaches codemode inside a JSON string, so each quote level nested in it costs another layer of escaping:
