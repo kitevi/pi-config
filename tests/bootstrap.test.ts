@@ -230,6 +230,11 @@ void describe("bootstrap model config", () => {
 			assert.equal(haiku?.api, "anthropic-messages");
 			assert.equal(haiku?.baseUrl, "https://amr-link.open-design.ai");
 			assert.equal(haiku?.compat?.forceAdaptiveThinking, true);
+
+			const minimax = models.find((model) => model.id === "minimax-m4");
+
+			assert.equal(minimax?.contextWindow, 232000);
+			assert.equal(minimax?.maxTokens, 32000);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}

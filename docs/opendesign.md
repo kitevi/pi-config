@@ -108,6 +108,19 @@ so a status code proves nothing), and usage folds reasoning into
 `completion_tokens`. Gateway `cost` is the tier label `low`, so no `cost` is
 recorded.
 
+## MiniMax M4 (`minimax-m4`)
+
+Text-only; `context_budget: 232000`, `output_budget: 32000` (`context_limit`
+1000000 is not recorded). `reasoning_effort: "none"` returns HTTP 400
+`upstream_error`, so `thinkingLevelMap.off` is `null` (pi clamps "off" to the
+lowest accepted level); `minimal` through `max` all return 200, and `xhigh`
+and `max` are mapped explicitly because pi treats those two as unsupported
+unless the map names them. The model decides for itself whether to emit
+reasoning, in the OpenRouter shape, hence the same `thinkingFormat`.
+`developer` messages return 200. Gateway `cost` is the tier label `medium`, so no
+`cost` is recorded. It stays on Chat Completions: the Anthropic route was
+verified only for Claude Haiku 5.5, whose prefix caching motivated it.
+
 ## Do not copy catalog numbers
 
 Pi ships an OpenRouter entry for the same checkpoint
