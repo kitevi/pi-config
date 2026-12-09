@@ -74,27 +74,39 @@ recorded). The gateway lists `text+image+file`; pi's `input` accepts only `text`
 and `image`, and a request carrying a real screenshot was answered from the
 image's content, so the entry records those two.
 
-Thinking engages only from `medium` up: `none`, `minimal`, and `low` all return
-200 with no reasoning content at all, while `medium` through `max` stream it in
-the OpenRouter shape (`reasoning` deltas plus `reasoning_details` carrying an
-Anthropic `signature`), hence the same `thinkingFormat`. The levels below
-`medium` are still what the gateway accepts, so this model is unlike DeepSeek in
-one way that matters when probing it: an unknown effort such as `"bogus"` returns
-200 and reasons anyway. A status code proves nothing here — watch the stream for
-reasoning deltas instead.
+### It uses the Anthropic route, not Chat Completions
 
-`minimal` maps to `null` (hidden) because the gateway's `minimal` produces no
-reasoning and pi's own Anthropic catalog hides that level for this model; pi then
-clamps a `minimal` request up to `low`. `off` maps to `none`, which the gateway
-accepts, and `xhigh` and `max` are named explicitly because pi offers those two
-only when the map gives them a string. Usage does not break thinking out:
-`completion_tokens_details.reasoning_tokens` is absent and those tokens count
-inside `completion_tokens`, so pi shows no separate reasoning count.
+Unlike DeepSeek, this model overrides the provider: `api: "anthropic-messages"`
+and `baseUrl: "https://amr-link.open-design.ai"` (no `/v1`; the Anthropic SDK
+appends `/v1/messages`). The key goes out as `x-api-key`; the gateway accepts
+it as well as `Authorization: Bearer`.
 
-`developer` messages return 200, and an assistant message replayed without
-reasoning returns 200, so neither `supportsDeveloperRole` nor
-`requiresReasoningContentOnAssistantMessages` is set. Gateway `cost` is the tier
-label `low`, so no `cost` is recorded.
+The reason is prompt caching. On `/v1/chat/completions` the gateway caches
+Claude on its own and caches growing conversations erratically: a pi session
+on that route kept falling back to the ~9.5K-token system prefix, re-billing
+50K–112K input tokens per turn. Replaying a six-step tool loop showed the cause
+is the gateway, not pi. Cached reads came back as 274 → 15.7K → 15.7K → 7.6K →
+23.5K, with or without `cache_control` markers
+(`compat.cacheControlFormat: "anthropic"` changes nothing there), and the
+session-affinity headers and `prompt_cache_key` didn't help either, because
+identical requests already hit every time.
+On `/v1/messages` the same loop reads the whole previous prefix each turn
+(15.7K → 23.6K → 31.5K → 39.4K) and writes only the new tokens, and a real pi
+run settles at 2 uncached input tokens per turn.
+
+`compat.forceAdaptiveThinking: true` makes pi send adaptive thinking with an
+effort level, as pi's own `opencode-go` entry for this model does; without it
+pi sends a fixed thinking budget. `thinkingLevelMap` is pi's Anthropic catalog
+map for the model: `minimal` hidden, `low` through `max` named. `off` sends no
+thinking at all on this API, so it needs no entry. A `max` run streamed
+thinking blocks and completed a multi-call tool loop.
+
+The Chat Completions findings below are kept for reference: thinking there
+engages only from `medium` up (`none`, `minimal`, and `low` return no
+reasoning; an unknown effort such as `"bogus"` returns 200 and reasons anyway,
+so a status code proves nothing), and usage folds reasoning into
+`completion_tokens`. Gateway `cost` is the tier label `low`, so no `cost` is
+recorded.
 
 ## Do not copy catalog numbers
 
@@ -151,5 +163,6 @@ so its absence points at the environment, not the JSON:
 The gateway also exposes `openai-responses` at `/v1/responses` and
 `anthropic-messages` at `https://amr-link.open-design.ai` (no `/v1`). Both have
 live routes — a `POST` without a key returns 401, an unknown route returns 404 —
-but neither was exercised with a real request. Chat Completions is the verified
-path; switch only if you can test the alternative.
+and `anthropic-messages` is the verified route for `claude-haiku-5.5` (see above).
+`openai-responses` was never exercised with a real request; switch to it only if
+you can test it.

@@ -200,7 +200,14 @@ void describe("bootstrap model config", () => {
 						baseUrl?: string;
 						api?: string;
 						apiKey?: string;
-						models?: { id?: string; contextWindow?: number; maxTokens?: number }[];
+						models?: {
+							id?: string;
+							api?: string;
+							baseUrl?: string;
+							contextWindow?: number;
+							maxTokens?: number;
+							compat?: { forceAdaptiveThinking?: boolean };
+						}[];
 					}
 				>;
 			};
@@ -219,6 +226,10 @@ void describe("bootstrap model config", () => {
 
 			assert.equal(haiku?.contextWindow, 228000);
 			assert.equal(haiku?.maxTokens, 128000);
+			// Chat Completions caches Claude prefixes erratically; the Anthropic route caches the whole prefix.
+			assert.equal(haiku?.api, "anthropic-messages");
+			assert.equal(haiku?.baseUrl, "https://amr-link.open-design.ai");
+			assert.equal(haiku?.compat?.forceAdaptiveThinking, true);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
