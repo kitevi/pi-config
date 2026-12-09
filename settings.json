@@ -23,9 +23,10 @@
   "packages": [
     "https://github.com/kitevi/piref",
     "https://github.com/kitevi/pi-nudge",
+    "npm:@sting8k/pi-vcc",
     "npm:@monotykamary/pi-tps",
     "npm:pi-quiet-spinner",
-    "npm:@monotykamary/pi-retry",
+    "npm:@zeroclover/pi-retry",
     "npm:pi-model-sort",
     "npm:pi-invisible-continue",
     "npm:pi-system-reminders",

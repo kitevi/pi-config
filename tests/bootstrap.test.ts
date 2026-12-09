@@ -163,24 +163,23 @@ void describe("bootstrap MCP config", () => {
 	});
 });
 
-void describe("bootstrap compaction config", () => {
-	void it("installs compaction.json and leaves no pi-vcc config behind", async () => {
-		const home = await mkdtemp(join(tmpdir(), "pi-config-compaction-"));
+void describe("bootstrap pi-vcc settings", () => {
+	void it("lets pi-vcc own compaction", async () => {
+		const home = await mkdtemp(join(tmpdir(), "pi-config-vcc-"));
 
 		try {
 			await runBootstrap(home);
 
 			const agentDir = join(home, ".pi", "agent");
-			const installed = JSON.parse(await readFile(join(agentDir, "compaction.json"), "utf8")) as {
-				provider?: string;
-				model?: string;
+			const configPath = join(agentDir, "pi-vcc-config.json");
+			const parsed = JSON.parse(await readFile(configPath, "utf8")) as {
+				overrideDefaultCompaction?: boolean;
 			};
-			const repoCopy = JSON.parse(await readFile(join(repoRoot, "compaction.json"), "utf8")) as unknown;
+			const repoCopy = JSON.parse(await readFile(join(repoRoot, "pi-vcc-config.json"), "utf8")) as unknown;
 
-			assert.deepEqual(installed, repoCopy);
-			assert.match(installed.provider ?? "", /\S/);
-			assert.match(installed.model ?? "", /\S/);
-			await assert.rejects(lstat(join(agentDir, "pi-vcc-config.json")), { code: "ENOENT" });
+			assert.deepEqual(parsed, repoCopy);
+			assert.equal(parsed.overrideDefaultCompaction, true);
+			await assert.rejects(lstat(join(agentDir, "compaction.json")), { code: "ENOENT" });
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}

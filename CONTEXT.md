@@ -49,11 +49,9 @@ _Avoid_: System reminder, nudge.
 
 **Compaction**:
 Replacing older session history with a summary while pi keeps the most recent
-messages as they were. `extensions/compaction.ts` has the model named in
-`compaction.json` write the summary and starts it when the agent settles with
-100K tokens in context. Each summary also carries a source anchor, the user's
-own messages quoted verbatim and rebuilt from the raw session every time, and
-`session_recall` searches the raw history for exact details the summary dropped.
+messages as they were. The `@sting8k/pi-vcc` package extension writes the
+summary, configured by `pi-vcc-config.json` (`overrideDefaultCompaction: true`
+lets it handle `/compact` and automatic compaction, not only `/pi-vcc`).
 _Avoid_: Summarization (that is the summary request inside a compaction), truncation.
 
 **Source of Truth**:
