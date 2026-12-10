@@ -93,7 +93,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `git-editor-guard.ts` — stops git from spawning an interactive editor inside agent `bash` calls
   - `codemode-output-cap.ts` — caps the codemode return at 30,000 characters and spills the rest to a temp file
   - `codemode-render.ts` — collapsed codemode rows show the script's `// @options:` and `// @goal:` lines and short nested-call arguments ([Codemode](#codemode))
-  - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider
+  - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and blacklists `opencode-go` models under $100/month (plus `hy4-flash`/`glm-5.3`); free models stay
   - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
   - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
