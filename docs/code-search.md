@@ -204,13 +204,16 @@ and changed nothing from the home directory.
 ## Codemode listing
 
 `code_search` is an ordinary extension tool. With `codemode.mode` set to
-`only`, Pi hides it as a top-level tool and lists it in the codemode tool's
-description as a TypeScript declaration: scripts call
+`only`, Pi hides it as a top-level tool and lists it in the `codemode` section
+of the system prompt as a TypeScript declaration: scripts call
 `tools.code_search({ query, path?, maxTokens? })`, which resolves to the answer
-text. `codemode.inlineBudget`, 3,000 estimated tokens by default, limits that
-listing; on 2026-11-19 `code_search` took 302 of the 2067 tokens that the
-nine listed tools used. An MCP server would have been deferred, so a model
-would have had to find the tool before calling it.
+text. Since Pi 1.9.0, `codemode.inlineBudget` does not limit that listing: the
+tools `only` hides keep their declarations whatever the budget. Earlier
+releases listed it in the codemode tool's description under a 3,000-token
+budget; on 2026-11-19 `code_search` took 302 of the 2067 tokens that the
+nine listed tools used. An MCP server would have been deferred: the section
+names only its namespace, so a model would have had to look the tool up with
+`api()` before calling it.
 
 ## Decisions
 

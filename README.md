@@ -46,7 +46,7 @@ Compaction is handled by [`@sting8k/pi-vcc`](https://github.com/sting8k/pi-vcc),
 
 ## Browser
 
-pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MCP server, which `extensions/lightpanda.ts` registers as `browser` and keeps installed and current. Codemode scripts call its tools as `tools.mcp__browser__goto({ url })`, `tools.mcp__browser__markdown({})`, and so on; `describeNamespace("mcp__browser")` lists them. The web section of `APPEND_SYSTEM.md` says when to use it instead of Keenable or Context7. The spec is [`docs/browser.md`](docs/browser.md).
+pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MCP server, which `extensions/lightpanda.ts` registers as `browser` and keeps installed and current. Codemode scripts call its tools as `tools.mcp__browser__goto({ url })`, `tools.mcp__browser__markdown({})`, and so on; `api("mcp__browser")` lists them. The web section of `APPEND_SYSTEM.md` says when to use it instead of Keenable or Context7. The spec is [`docs/browser.md`](docs/browser.md).
 
 
 
