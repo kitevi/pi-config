@@ -6,8 +6,9 @@ Pi reaches DeepRelay through its OpenAI-compatible Chat Completions API at
 `bootstrap.mjs` installs that file wholesale into `~/.pi/agent/models.json`.
 
 Every fact below was checked against the live endpoint with pi 1.7.0 on
-2026-11-29. Re-check before trusting a number: the catalog refreshes hourly and
-models can disappear (`model_not_found`).
+2026-11-29 (GLM 5.4); the DeepSeek V4.1 Flash entry below was re-checked against
+the live catalog on 2026-12-10. Re-check before trusting a number: the catalog
+refreshes hourly and models can disappear (`model_not_found`).
 
 ## Discover before you write
 
@@ -37,10 +38,10 @@ The catalog is the only source, so record it.
 
 ## Reasoning
 
-GLM 5.4 reasons by default. Reasoning arrives as `reasoning_content` on the
+DeepSeek V4.1 Flash 1017 reasons by default. Reasoning arrives as `reasoning_content` on the
 message and on stream deltas, with `completion_tokens_details.reasoning_tokens`
 in usage, which pi reads whatever `thinkingFormat` is set. Effort is top-level
-`reasoning_effort`, pi's auto-detected `openai` format, so the entry sets no
+`reasoning_effort`, the auto-detected `openai` format, so the entry sets no
 `thinkingFormat`.
 
 The gateway reports what it did with the effort in response headers:
@@ -49,18 +50,17 @@ when none reached the model, and `x-deeprelay-ignored-params` names a dropped
 parameter. Use those headers, not the status: an unlisted value still returns
 200.
 
-- `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (the catalog's
-  `reasoning_efforts`) are all forwarded, so `thinkingLevelMap` maps each to
-  itself.
-- `none` is **dropped** (`x-deeprelay-ignored-params: reasoning_effort`) and the
-  model reasons at its default, about 90 to 230 reasoning tokens for a
-  one-word reply. GLM's own `thinking: {type: "disabled"}` is ignored the same
-  way. Reasoning cannot be turned off, so `off` is `null`, which hides it;
-  pick `minimal` (one reasoning token on a trivial prompt) as the nearest thing.
-
+Every catalog effort - `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` -
+is forwarded (probed 2026-12-10: each value echoed in
+`x-deeprelay-reasoning-effort` with no dropped parameter, and `none` produced
+no reasoning tokens). So `thinkingLevelMap` maps each level to itself, `off`
+included. This differs from GLM 5.4, the previous entry here, whose `none` the
+gateway dropped.
 ## Compat: none needed
 
-Each of these was probed and returned 200 with the expected behavior:
+Each of these was probed on this gateway (2026-11-29, against the previous GLM 5.4
+entry, whose shape this entry keeps) and returned 200 with the expected behavior;
+the DeepSeek entry sets no `compat` either:
 
 - a `developer` message is honored as `system` with reasoning on (a "reply in
   French" instruction was followed in 2 of 2 runs), so unlike `deploy` no
@@ -76,15 +76,26 @@ Pi's `zai` catalog entry for `glm-5.4` uses `thinkingFormat: "zai"` and
 
 ## Cost
 
-Left out. The catalog's price looks like a placeholder, and the model is
-`plan_covered`, so plan-covered calls report `cost: 0`; a recorded rate would
-be wrong either way.
+Left out. The model is `plan_covered` and plan-covered calls report `cost: 0`
+(`x-deeprelay-cost: 0` on every probe), so a recorded rate would be wrong
+either way.
 
+The plan draws are why this is the only model declared here. The DeepRelay flat
+plan ($0.99/month, 500M input + 50M output tokens) weights each covered model
+by a published `usage_factor_milli` on `/models` (missing = the default 1.0x):
+
+- `deepseek-v4.1-flash` x1 - the omitted-field default
+- `glm-5.3-flash` x1.75, `glm-5.3` x12, `glm-5.4` x12, `kimi-k3.1-pro` x30
+
+Pay-as-you-go list rates are separate from the plan draw: DeepSeek bills double
+at peak (Mon-Fri 01:00-04:00 and 06:00-10:00 UTC; $0.06/$0.24 per 1M in/out
+off-peak, $0.12/$0.48 at peak), but plan-covered calls draw the same x1 at any
+hour.
 ## Verify
 
 ```sh
 pi --list-models deeprelay
-pi --provider deeprelay --model deeprelay/glm-5.4 "Reply with exactly: OK"
+pi --provider deeprelay --model deeprelay/deepseek-v4.1-flash "Reply with exactly: OK"
 ```
 
 If the provider is missing from `/model`, `$DEEPRELAY_API_KEY` was not set in

@@ -25,43 +25,6 @@
           "compat": {
             "thinkingFormat": "openrouter"
           }
-        },
-        {
-          "id": "claude-haiku-5.5",
-          "name": "Claude Haiku 5.5",
-          "api": "anthropic-messages",
-          "baseUrl": "https://amr-link.open-design.ai",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "minimal": null,
-            "low": "low",
-            "medium": "medium",
-            "high": "high",
-            "xhigh": "xhigh",
-            "max": "max"
-          },
-          "input": ["text", "image"],
-          "contextWindow": 228000,
-          "maxTokens": 128000,
-          "compat": {
-            "forceAdaptiveThinking": true
-          }
-        },
-        {
-          "id": "minimax-m4",
-          "name": "MiniMax M4",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "off": null,
-            "xhigh": "xhigh",
-            "max": "max"
-          },
-          "input": ["text"],
-          "contextWindow": 232000,
-          "maxTokens": 32000,
-          "compat": {
-            "thinkingFormat": "openrouter"
-          }
         }
       ]
     },
@@ -104,11 +67,11 @@
       "apiKey": "${DEEPRELAY_API_KEY}",
       "models": [
         {
-          "id": "deeprelay/glm-5.4",
-          "name": "GLM 5.4",
+          "id": "deeprelay/deepseek-v4.1-flash",
+          "name": "DeepSeek V4.1 Flash 1017",
           "reasoning": true,
           "thinkingLevelMap": {
-            "off": null,
+            "off": "none",
             "minimal": "minimal",
             "low": "low",
             "medium": "medium",
@@ -118,7 +81,7 @@
           },
           "input": ["text", "image"],
           "contextWindow": 1048576,
-          "maxTokens": 131072
+          "maxTokens": 393216
         }
       ]
     },

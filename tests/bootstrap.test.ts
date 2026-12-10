@@ -222,19 +222,8 @@ void describe("bootstrap model config", () => {
 			assert.equal(deepseek?.contextWindow, 328000);
 			assert.equal(deepseek?.maxTokens, 128000);
 
-			const haiku = models.find((model) => model.id === "claude-haiku-5.5");
-
-			assert.equal(haiku?.contextWindow, 228000);
-			assert.equal(haiku?.maxTokens, 128000);
-			// Chat Completions caches Claude prefixes erratically; the Anthropic route caches the whole prefix.
-			assert.equal(haiku?.api, "anthropic-messages");
-			assert.equal(haiku?.baseUrl, "https://amr-link.open-design.ai");
-			assert.equal(haiku?.compat?.forceAdaptiveThinking, true);
-
-			const minimax = models.find((model) => model.id === "minimax-m4");
-
-			assert.equal(minimax?.contextWindow, 232000);
-			assert.equal(minimax?.maxTokens, 32000);
+			// Only DeepSeek V4.1 Flash stays; the eco variant and every other gateway model stay out.
+			assert.deepEqual(models.map((model) => model.id), ["deepseek-v4.1-flash"]);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
@@ -304,11 +293,12 @@ void describe("bootstrap model config", () => {
 			assert.equal(provider?.baseUrl, "https://api.deeprelay.ai/v1");
 			assert.equal(provider?.api, "openai-completions");
 			assert.match(provider?.apiKey ?? "", /^\$\{DEEPRELAY_API_KEY\}$/);
-			const glm = provider?.models?.find((model) => model.id === "deeprelay/glm-5.4");
+			const deepseek = provider?.models?.find((model) => model.id === "deeprelay/deepseek-v4.1-flash");
 
-			assert.equal(glm?.contextWindow, 1048576);
-			assert.equal(glm?.maxTokens, 131072);
-			assert.equal(glm?.thinkingLevelMap?.off, null);
+			assert.deepEqual(provider?.models?.map((model) => model.id), ["deeprelay/deepseek-v4.1-flash"]);
+			assert.equal(deepseek?.contextWindow, 1048576);
+			assert.equal(deepseek?.maxTokens, 393216);
+			assert.equal(deepseek?.thinkingLevelMap?.off, "none");
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
