@@ -32,6 +32,8 @@ npm run setup
 
 `settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call, and `extensions/codemode-output-cap.ts` caps the return at 30,000 characters; the "Codemode output" section of `APPEND_SYSTEM.md` describes what the model sees when a return is longer.
 
+`extensions/codemode-render.ts` changes how collapsed codemode rows look, never what the model sees. A script that opens with the `// @options:` and `// @goal:` lines `APPEND_SYSTEM.md` asks for shows only those lines; nested calls show their main argument, such as `✓ read src/a.ts · offset=1 · limit=80`, instead of argument JSON; and a failed script's `Script error:` leads the output preview. Pi's own codemode renderer still draws the row, so timers, costs, and the `Ctrl+O` expanded view stay pi's. Collapsed rows no longer highlight the whole script, so they cost less to draw than pi's built-in rows.
+
 ## Compaction
 
 Compaction is handled by [`@sting8k/pi-vcc`](https://github.com/sting8k/pi-vcc), a package extension listed in `settings.json`. It writes structured, transcript-preserving summaries without a model call. `pi-vcc-config.json` sets `overrideDefaultCompaction: true`, so it handles `/compact` and automatic compaction too, not only `/pi-vcc`. Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were.
@@ -90,6 +92,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `footer-veil.ts` — `Ctrl+P` veil for model info and provider usage
   - `git-editor-guard.ts` — stops git from spawning an interactive editor inside agent `bash` calls
   - `codemode-output-cap.ts` — caps the codemode return at 30,000 characters and spills the rest to a temp file
+  - `codemode-render.ts` — collapsed codemode rows show the script's `// @options:` and `// @goal:` lines and short nested-call arguments ([Codemode](#codemode))
   - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider
   - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
