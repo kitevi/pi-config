@@ -54,7 +54,6 @@ const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
 		handoff: "a new session takes over",
 		planning: "a feature needs a plan first",
 		"show-me": "a picture would help",
-		tdd: "a bug needs a test first",
 		"test-audit": "tests may be dead weight",
 	},
 };

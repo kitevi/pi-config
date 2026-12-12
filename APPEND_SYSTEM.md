@@ -89,6 +89,8 @@ Symbol names are code, not text: find their definitions and uses with `code_sear
 
 Trace each symptom back to the first place the system went wrong and fix it there. A guard is a fix only when the state it handles is legitimate; if that state should never exist, find what produced it.
 
+Reproduce a bug before you fix it. When one more small test in the project's existing suite would catch it, write that test first, run it, and confirm it fails because of the bug, not a mistake in the test; then fix the code and run the test again. When the test would need new harness setup, heavy mocking, or slow end-to-end infrastructure, reproduce the bug with a script or command instead: a bad test is worse than none. Never skip or loosen a test to make it pass. In your answer, name the test or command that failed before the fix and passed after it, or say why you could not reproduce the bug.
+
 # Mermaid diagrams
 
 Pi draws mermaid as terminal box art through `grok-mermaid`, which supports only `flowchart`/`graph`, `stateDiagram`, `classDiagram`, `erDiagram`, and `sequenceDiagram`; any other type shows as plain source.

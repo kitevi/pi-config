@@ -185,7 +185,6 @@ void describe("skill guide entries", () => {
 	void it.each([
 		{ skill: "planning", summary: "a feature needs a plan first" },
 		{ skill: "show-me", summary: "a picture would help" },
-		{ skill: "tdd", summary: "a bug needs a test first" },
 	])("shows $skill with the default guide summary", ({ skill, summary }) => {
 		const entries = collectSkillGuideEntries(
 			[
