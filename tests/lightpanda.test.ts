@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServerConfig } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type BrowserDeps, SERVER_NAME, assetName, binaryPath, register, serverConfig } from "../extensions/lightpanda.ts";
+import { type BrowserDeps, SERVER_NAME, assetName, binaryPath, browserNamespace, register, serverConfig } from "../extensions/lightpanda.ts";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const LATEST_API = "https://api.github.com/repos/lightpanda-io/browser/releases/latest";
@@ -23,6 +23,40 @@ let offline: boolean;
 let requests: string[];
 let registrations: Array<[string, McpServerConfig]>;
 let now: number;
+
+interface Pending {
+	namespace: { name: string };
+	ready: Promise<void>;
+}
+
+/**
+ * pi's pending namespaces as the loader keeps them, and its MCP extension declaring a registered server's namespace
+ * pending until `connected` settles.
+ */
+function fakePi(handlers: Map<string, (event: unknown, ctx: unknown) => void>, connected: Promise<void> = Promise.resolve()) {
+	const pending = new Map<string, Pending>();
+	const pi = {
+		pending,
+		on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
+			handlers.set(event, handler);
+		},
+		registerPendingNamespace: (namespace: { name: string }, ready: Promise<unknown>) => {
+			const entry = { namespace, ready: ready.then(() => undefined) };
+			pending.set(namespace.name, entry);
+			const end = () => {
+				if (pending.get(namespace.name) === entry) pending.delete(namespace.name);
+			};
+			entry.ready.then(end, end);
+		},
+		getPendingNamespaces: () => [...pending.values()],
+		registerMcpServer: (name: string, config: McpServerConfig) => {
+			registrations.push([name, config]);
+			// The MCP extension starts connecting on a later tick.
+			setTimeout(() => pi.registerPendingNamespace({ name: `mcp__${name}` }, connected), 0);
+		},
+	};
+	return pi;
+}
 
 const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 const assetUrl = (tag: string): string => `${DOWNLOADS}/${tag}/${ASSET}`;
@@ -56,17 +90,12 @@ function publish(tag: string, digest?: string): void {
 }
 
 /** A pi process: loads the extension, then starts a session and waits for the extension's background work. */
-async function session(options: { platform?: string; arch?: string; onRegisteredAtStart?: (count: number) => void } = {}): Promise<Array<[string, string]>> {
+async function session(
+	options: { platform?: string; arch?: string; onRegisteredAtStart?: (count: number) => void; onPendingAtStart?: (pending: Pending[]) => void } = {},
+): Promise<Array<[string, string]>> {
 	const notices: Array<[string, string]> = [];
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
-	const pi = {
-		on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
-			handlers.set(event, handler);
-		},
-		registerMcpServer: (name: string, config: McpServerConfig) => {
-			registrations.push([name, config]);
-		},
-	};
+	const pi = fakePi(handlers);
 	const extension = register(pi as never, {
 		fetch: fakeFetch,
 		platform: options.platform ?? "linux",
@@ -77,6 +106,7 @@ async function session(options: { platform?: string; arch?: string; onRegistered
 	registrations = [];
 	handlers.get("session_start")?.({ type: "session_start" }, { ui: { notify: (message: string, type: string) => notices.push([type, message]) } });
 	options.onRegisteredAtStart?.(registrations.length);
+	options.onPendingAtStart?.(pi.getPendingNamespaces());
 	await extension.settled();
 	return notices;
 }
@@ -151,6 +181,37 @@ void describe("lightpanda", () => {
 		expect(await storeEntries()).toEqual(["checked-at", "lightpanda", "version"]);
 	});
 
+	void it("keeps the browser's namespace pending during a first install until the MCP server's own connect ends", async () => {
+		publish("1.0.6");
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
+		let connect!: () => void;
+		const pi = fakePi(handlers, new Promise<void>((resolve) => (connect = resolve)));
+		const extension = register(pi as never, { fetch: fakeFetch, platform: "linux", arch: "x64", home, now: () => now });
+		handlers.get("session_start")?.({ type: "session_start" }, { ui: { notify: () => undefined } });
+
+		const [ours] = pi.getPendingNamespaces();
+		expect(pi.getPendingNamespaces().map(({ namespace }) => namespace)).toEqual([browserNamespace()]);
+		let settled = false;
+		void ours?.ready.then(() => (settled = true));
+		await extension.settled();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+
+		expect(registrations).toHaveLength(1);
+		expect(pi.getPendingNamespaces()).toEqual([{ namespace: { name: "mcp__browser" }, ready: expect.any(Promise) }]);
+		expect(settled).toBe(false);
+		connect();
+		await ours?.ready;
+		expect(pi.getPendingNamespaces()).toEqual([]);
+	});
+
+	void it("declares no pending namespace when Lightpanda is already installed", async () => {
+		publish("1.0.6");
+		await session();
+		let pendingAtStart: Pending[] = [];
+		await session({ onPendingAtStart: (pending) => (pendingAtStart = pending) });
+		expect(pendingAtStart).toEqual([]);
+	});
+
 	void it("registers the installed binary at session start, checks at most once a day, and updates for the next session", async () => {
 		publish("1.0.5");
 		await session();
@@ -186,7 +247,8 @@ void describe("lightpanda", () => {
 
 	void it("refuses a build that does not match its digest, does not register the server, and tries again next session", async () => {
 		publish("1.0.6", `sha256:${"f".repeat(64)}`);
-		expect(await session()).toEqual([
+		let browser: Pending | undefined;
+		expect(await session({ onPendingAtStart: ([pending]) => (browser = pending) })).toEqual([
 			["info", "Installing Lightpanda 1.0.6 for pi's browser..."],
 			[
 				"warning",
@@ -195,6 +257,9 @@ void describe("lightpanda", () => {
 		]);
 		expect(registrations).toEqual([]);
 		expect(await storeEntries()).toEqual([]);
+		await expect(browser?.ready).rejects.toThrow(
+			`Lightpanda could not be installed (${assetUrl("1.0.6")} does not match its SHA-256 digest)`,
+		);
 
 		digests.clear();
 		await session();
@@ -251,22 +316,14 @@ void describe("lightpanda", () => {
 	void it("downloads once for sessions that start together", async () => {
 		publish("1.0.6");
 		const notices: Array<[string, string]> = [];
-		let onStart: ((event: unknown, ctx: unknown) => void) | undefined;
-		const extension = register(
-			{
-				on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
-					if (event === "session_start") onStart = handler;
-				},
-				registerMcpServer: (name: string, config: McpServerConfig) => {
-					registrations.push([name, config]);
-				},
-			} as never,
-			{ fetch: fakeFetch, platform: "linux", arch: "x64", home, now: () => now },
-		);
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
+		const pi = fakePi(handlers);
+		const extension = register(pi as never, { fetch: fakeFetch, platform: "linux", arch: "x64", home, now: () => now });
 		const ctx = { ui: { notify: (message: string, type: string) => notices.push([type, message]) } };
-		onStart?.({ type: "session_start" }, ctx);
-		onStart?.({ type: "session_start" }, ctx);
+		handlers.get("session_start")?.({ type: "session_start" }, ctx);
+		handlers.get("session_start")?.({ type: "session_start" }, ctx);
 		await extension.settled();
+		await Promise.all(pi.getPendingNamespaces().map(({ ready }) => ready));
 
 		expect(requests).toEqual([LATEST_API, assetUrl("1.0.6")]);
 		expect(registrations).toEqual([[SERVER_NAME, serverConfig(binaryPath(home))]]);
@@ -276,23 +333,16 @@ void describe("lightpanda", () => {
 	void it("does not register the server after the session shut down during a first install", async () => {
 		publish("1.0.6");
 		const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
-		const extension = register(
-			{
-				on: (event: string, handler: (event: unknown, ctx: unknown) => void) => {
-					handlers.set(event, handler);
-				},
-				registerMcpServer: (name: string, config: McpServerConfig) => {
-					registrations.push([name, config]);
-				},
-			} as never,
-			{ fetch: fakeFetch, platform: "linux", arch: "x64", home, now: () => now },
-		);
+		const pi = fakePi(handlers);
+		const extension = register(pi as never, { fetch: fakeFetch, platform: "linux", arch: "x64", home, now: () => now });
 		handlers.get("session_start")?.({ type: "session_start" }, { ui: { notify: () => undefined } });
+		const [browser] = pi.getPendingNamespaces();
 		handlers.get("session_shutdown")?.({ type: "session_shutdown" }, {});
 		await extension.settled();
 
 		expect(await readFile(binaryPath(home), "utf8")).toBe(build("1.0.6"));
 		expect(registrations).toEqual([]);
+		await expect(browser?.ready).rejects.toThrow("the session ended before Lightpanda was installed");
 	});
 
 	void it("sweeps downloads a dead run left behind", async () => {

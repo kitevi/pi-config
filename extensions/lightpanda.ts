@@ -18,9 +18,11 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ExtensionAPI, McpServerConfig } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, McpServerConfig, ToolNamespace } from "@earendil-works/pi-coding-agent";
 
 export const SERVER_NAME = "browser";
+const DESCRIPTION =
+	"pi's headless browser (Lightpanda): opens pages that need JavaScript, acts on them, and returns their text, links, and wireframe screenshots.";
 
 const LATEST_RELEASE_API = "https://api.github.com/repos/lightpanda-io/browser/releases/latest";
 const RELEASE_DOWNLOADS = "https://github.com/lightpanda-io/browser/releases/download/";
@@ -33,6 +35,9 @@ const CHECK_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 /** A download this old belongs to a run that died; it is swept. */
 const STALE_WORK_MS = 60 * 60 * 1000;
+/** How long the first install's pending namespace waits for pi's MCP extension to declare the server's own. */
+const HANDOFF_TIMEOUT_MS = 10_000;
+const HANDOFF_POLL_MS = 50;
 
 const CPU_BY_ARCH: Readonly<Record<string, string>> = {
 	arm64: "aarch64",
@@ -59,8 +64,7 @@ export function assetName(platform: string, arch: string): string | undefined {
 /** The MCP server configuration registered as `browser` once the binary is installed. */
 export function serverConfig(command: string): McpServerConfig {
 	return {
-		description:
-			"pi's headless browser (Lightpanda): opens pages that need JavaScript, acts on them, and returns their text, links, and wireframe screenshots.",
+		description: DESCRIPTION,
 		command,
 		args: ["mcp"],
 		env: {
@@ -75,6 +79,14 @@ export function serverConfig(command: string): McpServerConfig {
 			login: "hidden",
 		},
 	};
+}
+
+/**
+ * The namespace pi's MCP extension gives the server's tools (`mcp__browser__goto`, ...), declared pending while the
+ * first install downloads so that the `codemode` section lists the browser as connecting and a script's call waits.
+ */
+export function browserNamespace(): ToolNamespace {
+	return { name: `mcp__${SERVER_NAME}`, aliases: [SERVER_NAME], description: DESCRIPTION };
 }
 
 /** What the extension reaches outside itself; tests replace it. */
@@ -106,11 +118,15 @@ export default function lightpanda(pi: ExtensionAPI): void {
 	});
 }
 
-/** Installs or updates Lightpanda when a session starts; `settled` resolves once that background work is done. */
+/**
+ * Installs or updates Lightpanda when a session starts; `settled` resolves once that background work is done. While
+ * a first install runs, the browser's namespace is pending until pi's MCP extension takes it over.
+ */
 export function register(pi: ExtensionAPI, deps: BrowserDeps): { settled: () => Promise<void> } {
 	const asset = assetName(deps.platform, deps.arch);
 	const binary = binaryPath(deps.home);
 	let active = false;
+	/** Rejects when a first install fails, after telling the user. */
 	let pending: Promise<void> | undefined;
 
 	const registerServer = (): void => {
@@ -124,11 +140,20 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): { settled: () => 
 			notify(`pi's browser is unavailable: Lightpanda publishes no build for ${deps.platform} on ${deps.arch}.`, "warning");
 			return;
 		}
-		if (existsSync(binary)) registerServer();
+		const installed = existsSync(binary);
+		if (installed) registerServer();
 		// Not awaited: a download must not hold up the session.
 		pending ??= update(binary, asset, deps, registerServer, notify).finally(() => {
 			pending = undefined;
 		});
+		pending.catch(() => undefined);
+		if (!installed) {
+			const namespace = browserNamespace();
+			pi.registerPendingNamespace(
+				namespace,
+				pending.then(() => handOff(pi, namespace, () => active)),
+			);
+		}
 	});
 
 	pi.on("session_shutdown", () => {
@@ -137,7 +162,7 @@ export function register(pi: ExtensionAPI, deps: BrowserDeps): { settled: () => 
 
 	return {
 		settled: async () => {
-			await pending;
+			await pending?.catch(() => undefined);
 		},
 	};
 }
@@ -172,12 +197,25 @@ async function update(
 				`pi's browser is unavailable: Lightpanda could not be installed (${errorMessage(error)}). The next session tries again.`,
 				"warning",
 			);
-			return;
+			throw new Error(`Lightpanda could not be installed (${errorMessage(error)})`);
 		}
 		// GitHub unreachable or the download refused: keep the installed release and look again in a day.
 	}
 	await writeAtomically(join(store, "checked-at"), `${Math.floor(deps.now() / 1000)}\n`);
 	await sweep(store, deps.now());
+}
+
+/**
+ * Settles with the server's own pending namespace, which pi's MCP extension declares in place of `ours` once the
+ * registered server starts connecting, so a script waiting on `ours` waits for the server's tools.
+ */
+async function handOff(pi: ExtensionAPI, ours: ToolNamespace, active: () => boolean): Promise<void> {
+	for (let waited = 0; waited < HANDOFF_TIMEOUT_MS; waited += HANDOFF_POLL_MS) {
+		if (!active()) throw new Error("the session ended before Lightpanda was installed");
+		const entry = pi.getPendingNamespaces().find(({ namespace }) => namespace.name === ours.name);
+		if (entry?.namespace !== ours) return entry?.ready;
+		await new Promise((resolve) => setTimeout(resolve, HANDOFF_POLL_MS));
+	}
 }
 
 async function latestRelease(deps: BrowserDeps, asset: string): Promise<Release> {
