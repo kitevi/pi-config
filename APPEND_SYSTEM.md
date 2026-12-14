@@ -25,9 +25,9 @@ Open every script with a goal line, so a compaction summary records why it ran a
 `await` every tool call. An unawaited call is a Promise, so its fields read as `undefined` instead of the tool's result.
 
 Keep the quoting shallow. The script reaches codemode inside a JSON string, so each quote level nested in it costs another layer of escaping:
-- Pass shell commands as backtick strings, never double-quoted ones: `tools.bash({ command: \`grep -n "foo" src/*.ts\` })`. Shell quotes inside then need no escaping.
-- Inside backticks, JavaScript reads `${...}` as its own interpolation. Write shell variables as `$VAR`, or as `\${VAR}` where you need braces (`\${PIPESTATUS[0]}`, `\${arr[@]}`).
-- Write every regex or other backslash pattern (grep, awk, sed) as `String.raw\`...\`` with no `${` inside, never as `"..."` or a plain backtick string: in those, JavaScript drops the backslash, so `"^## \["` reaches the tool as `^## [`. For a fixed string, call `tools.grep({ pattern, literal: true })` instead.
+- Pass shell commands as backtick strings, never double-quoted ones: `` tools.bash({ command: `grep -n "foo" src/*.ts` }) ``. Shell quotes inside then need no escaping.
+- Inside backticks, JavaScript reads `${...}` as its own interpolation, in `String.raw` too. Write shell variables as `$VAR`, and the exit status of a pipe's first command as `$PIPESTATUS`: bash reads a bare array name as its element 0. Where you need braces, use a plain backtick string and escape the `$`, as in `\${arr[@]}` or `\${name%%:*}`; in `String.raw` the backslash reaches the shell.
+- Write every regex or other backslash pattern (grep, awk, sed) as `` String.raw`...` `` with no `${` inside, never as `"..."` or a plain backtick string: in those, JavaScript drops the backslash, so `"^## \["` reaches the tool as `^## [`. For a fixed string, call `tools.grep({ pattern, literal: true })` instead.
 - Put long or multi-line shell scripts in a `String.raw` string, or write them to a file with `tools.write` and run the file.
 - When commands carry nested quotes, keep each script to one or two tool calls.
 - `SyntaxError` followed by "No tool calls were made" means the script never ran. Resend a shorter, simpler script; do not append to the broken one.
