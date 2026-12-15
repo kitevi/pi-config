@@ -83,7 +83,9 @@ done after any change to this repo or on a fresh machine.
 - **Reminders** are static assets managed via symlink, but their *semantics*
 are behavioral (they inject messages into the LLM context).
 - **MCP servers** are declared in `mcp.json`, installed into
-`~/.pi/agent/mcp.json`, and connected by Pi's built-in MCP. Codemode is the
+`~/.pi/agent/mcp.json`, and connected by Pi's built-in MCP. Local extensions
+register `browser` (`extensions/lightpanda.ts`) and `keenable`
+(`extensions/keenable.ts`) instead, which `mcp.json` must not declare. Codemode is the
 model-facing tool (`codemode.mode` is `only` in `settings.json`). Pi's
 tool-search extension stays disabled. `extensions/codemode-output-cap.ts`
 caps that codemode return at 30,000 characters, or at a script's larger `max_output_tokens`, with the full-text path and the omitted range in the omission hole. The `coralbricks` provider in

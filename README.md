@@ -50,6 +50,10 @@ Compaction is handled by [`@sting8k/pi-vcc`](https://github.com/sting8k/pi-vcc),
 
 pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MCP server, which `extensions/lightpanda.ts` registers as `browser` and keeps installed and current. Codemode scripts call its tools as `tools.mcp__browser__goto({ url })`, `tools.mcp__browser__markdown({})`, and so on; `api("mcp__browser")` lists them. The web section of `APPEND_SYSTEM.md` says when to use it instead of Keenable or Context7. The spec is [`docs/browser.md`](docs/browser.md).
 
+## Keenable
+
+`extensions/keenable.ts` registers [Keenable](https://keenable.ai)'s MCP server as `keenable`, so codemode scripts call `tools.mcp__keenable__search_web_pages` and `tools.mcp__keenable__fetch_page_content`. With `KEENABLE_API_KEY` set, it sends the key; without it, Keenable's free public tier answers, rate-limited per IP address with an hourly cap, and the first rate-limited call of a session adds a note to the chat, which the model never sees, that a key lifts the limit. An extension registers it because pi fails an `mcp.json` server whose header names an unset variable. The spec is [`docs/keenable.md`](docs/keenable.md).
+
 
 
 
@@ -97,6 +101,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
   - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
+  - `keenable.ts` — registers the `keenable` MCP server, with `KEENABLE_API_KEY` when it is set, and notes keyless rate limits in the chat ([Keenable](#keenable))
 - `skills/` — pi skills; `codebase-search/` holds the graph-search skill and its `scripts/cbm` wrapper
 - `reminders/` — global reminders for `pi-system-reminders`; `hbm-companion.ts` points to the companion `.hbm.xml` when a Hibernate-mapped Java entity is read
 - `settings.json` — pi settings and the installed package list; also the repo's record of every setting
@@ -104,7 +109,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
 - `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
 - `pi-vcc-config.json` — the pi-vcc settings: `overrideDefaultCompaction: true`, so it owns `/compact` and automatic compaction
-- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md)
+- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.
