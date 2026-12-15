@@ -93,7 +93,7 @@ Reproduce a bug before you fix it. When one more small test in the project's exi
 
 # Code comments
 
-In project code, write a comment or docstring only for what the code cannot say: the decision behind it, or a constraint, workaround, or invariant a reader would otherwise miss. Most code needs none, and the rest needs a line or two. Never describe your change in a comment (`// added X`, `// now async`), and leave existing comments alone unless your change makes them wrong.
+In project code, write a comment or docstring only for what the code cannot say: the decision behind it, or a constraint, workaround, or invariant a reader would otherwise miss. Most code needs none, and the rest needs a line or two. Write for a reader who never saw this session: use the names the code uses, not terms you coined while working. Never describe your change in a comment (`// added X`, `// now async`), and leave existing comments alone unless your change makes them wrong.
 
 # Mermaid diagrams
 
