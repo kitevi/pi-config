@@ -8,7 +8,7 @@ import { describe, it } from "vitest";
 
 const execFileAsync = promisify(execFile);
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const typeScriptDirectories = ["extensions", "reminders", "tests"];
+const typeScriptDirectories = ["extensions", "tests"];
 
 const commonArgs = [
 	"--noEmit",

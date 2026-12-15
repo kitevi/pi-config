@@ -35,7 +35,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 | `settings.json` | overlay at `~/.pi/agent/settings.json` |
 | `APPEND_SYSTEM.md` | managed copy at `~/.pi/agent/APPEND_SYSTEM.md` |
 | `pi-vcc-config.json`, `mcp.json`, `models.json` | overlay at `~/.pi/agent/` |
-| `extensions/*.ts`, `prompts/`, `skills/`, `reminders/`, `keybindings.json` | symlinked into `~/.pi/agent/` |
+| `extensions/*.ts`, `prompts/`, `skills/`, `keybindings.json` | symlinked into `~/.pi/agent/` |
 | `bootstrap.mjs` | the reconciler that performs setup |
 
 ## Behavior that affects how you work
@@ -48,6 +48,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 - `deeprelay` (`models.json`) declares only `deepseek-v4.1-flash`, whose plan usage factor is x1 (GLM 5.3/5.4 draw x12, Kimi K3.1 Pro x30) and whose every reasoning effort including `none` is forwarded; it records the catalog `context_length`/`max_completion_tokens` - see `docs/deeprelay.md`.
 - `pi-vcc-config.json` sets `overrideDefaultCompaction: true`, so the `@sting8k/pi-vcc` package extension handles `/compact` and automatic compaction, not only `/pi-vcc`; pi keeps the last `compaction.keepRecentTokens` (`settings.json`) as they were.
 - `extensions/meter.ts` appends a `[pi meter: …]` line (context use, session cost, this run's turns and time) to every tool result the model sees; `METER_DISABLED_MODELS` turns it off per model.
+- `extensions/hbm-companion.ts` adds one message after a turn whose `read`, `grep`, or `bash` call named the file of a Java entity that has a companion `.hbm.xml` mapping, naming that mapping once per session branch — see `docs/hbm-companion.md`.
 - `extensions/code-search.ts` adds the `code_search` tool; it runs probe without an index and downloads it on first use, never during reconciliation — see `docs/code-search.md`.
 - `skills/codebase-search` is hidden from the model (`disable-model-invocation: true`): it runs codebase-memory-mcp through its POSIX sh wrapper `scripts/cbm` only after the user types `/skill:codebase-search`, and its graph then replaces `code_search` for that session — see `docs/codebase-search.md`.
 - `extensions/lightpanda.ts` registers Lightpanda's own MCP server as `browser` once the binary is on disk, so codemode scripts call its tools as `mcp__browser__*` with Lightpanda's descriptions without a first-start `ENOENT`. It keeps `~/.cache/pi-lightpanda/lightpanda` installed and current by checking for a newer release at most once a day when a session starts, never during reconciliation. The web section of `APPEND_SYSTEM.md` tells the model when to use it instead of Keenable — see `docs/browser.md`.

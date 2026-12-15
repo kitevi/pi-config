@@ -43,8 +43,9 @@ pi's internal package system.
 _Avoid_: External extension, remote extension.
 
 **Reminder**:
-A message injected into the LLM context by `pi-system-reminders`,
-defined in `reminders/`.
+A message a **Local Extension** adds to the LLM context in reaction to what the
+session did, such as the companion mapping `extensions/hbm-companion.ts` names
+after the model reads a Hibernate entity.
 _Avoid_: System reminder, nudge.
 
 **Compaction**:
@@ -80,8 +81,6 @@ Pi writes runtime state into `extensions/`, so those files stay put.
 repository-owned file as-is (no network fetch). Its web and documentation provider order applies to every model.
 - **Reconciliation** is idempotent — re-running it is safe and intended to be
 done after any change to this repo or on a fresh machine.
-- **Reminders** are static assets managed via symlink, but their *semantics*
-are behavioral (they inject messages into the LLM context).
 - **MCP servers** are declared in `mcp.json`, installed into
 `~/.pi/agent/mcp.json`, and connected by Pi's built-in MCP. Local extensions
 register `browser` (`extensions/lightpanda.ts`) and `keenable`

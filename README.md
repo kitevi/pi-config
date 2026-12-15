@@ -1,7 +1,7 @@
 # pi-config
 
 My personal pi agent config repo.
-It keeps prompts/extensions/skills/reminders plus repo-managed pi config files (settings, keybindings, etc.) in version control and bootstraps them into `~/.pi/agent`.
+It keeps prompts/extensions/skills plus repo-managed pi config files (settings, keybindings, etc.) in version control and bootstraps them into `~/.pi/agent`.
 
 ## Prerequisites
 
@@ -54,6 +54,10 @@ pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MC
 
 `extensions/keenable.ts` registers [Keenable](https://keenable.ai)'s MCP server as `keenable`, so codemode scripts call `tools.mcp__keenable__search_web_pages` and `tools.mcp__keenable__fetch_page_content`. With `KEENABLE_API_KEY` set, it sends the key; without it, Keenable's free public tier answers, rate-limited per IP address with an hourly cap, and the first rate-limited call of a session adds a note to the chat, which the model never sees, that a key lifts the limit. An extension registers it because pi fails an `mcp.json` server whose header names an unset variable. The spec is [`docs/keenable.md`](docs/keenable.md).
 
+## HBM companion
+
+In Java projects that map Hibernate entities with `.hbm.xml` files, the entity class shows none of its table mapping, relationships, fetching, cascades, filters, or ordering. After a turn whose `read`, `grep`, or `bash` call named such an entity's file under `src/main/java`, `extensions/hbm-companion.ts` adds one message to the session naming its companion mapping under `src/main/resources`, found in the class's package directory or the nearest parent package. It names each mapping once per session branch. The spec and the measurements behind it are in [`docs/hbm-companion.md`](docs/hbm-companion.md).
+
 
 
 
@@ -65,12 +69,11 @@ pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MC
 
 `npm run setup` runs `bootstrap.mjs`, which:
 
-1. **Clears** each repo-managed path under `~/.pi/agent/` (prompts, skills, reminders, keybindings.json) before re-creating it — stale symlinks and files are cleaned out first.
+1. **Clears** each repo-managed path under `~/.pi/agent/` (prompts, skills, keybindings.json) before re-creating it — stale symlinks and files are cleaned out first.
 
 2. **Symlinks** directories and files into `~/.pi/agent`:
    - `prompts/`
    - `skills/`
-   - `reminders/`
    - `keybindings.json`
 
 3. **Installs** the repository-owned `APPEND_SYSTEM.md` as `~/.pi/agent/APPEND_SYSTEM.md`.
@@ -102,14 +105,14 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
   - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
   - `keenable.ts` — registers the `keenable` MCP server, with `KEENABLE_API_KEY` when it is set, and notes keyless rate limits in the chat ([Keenable](#keenable))
+  - `hbm-companion.ts` — names an entity's companion `.hbm.xml` after a turn that read its Java class ([HBM companion](#hbm-companion))
 - `skills/` — pi skills; `codebase-search/` holds the graph-search skill and its `scripts/cbm` wrapper
-- `reminders/` — global reminders for `pi-system-reminders`; `hbm-companion.ts` points to the companion `.hbm.xml` when a Hibernate-mapped Java entity is read
 - `settings.json` — pi settings and the installed package list; also the repo's record of every setting
 - `keybindings.json` — unbinds the built-in commands on `Ctrl+P` so `footer-veil` can own it
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
 - `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
 - `pi-vcc-config.json` — the pi-vcc settings: `overrideDefaultCompaction: true`, so it owns `/compact` and automatic compaction
-- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md)
+- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.

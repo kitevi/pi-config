@@ -16,7 +16,6 @@ const PI_APPEND_SYSTEM = join(PI_DIR, "APPEND_SYSTEM.md");
 const links = [
   { link: join(PI_DIR, "prompts"), target: join(REPO_DIR, "prompts") },
   { link: join(PI_DIR, "skills"), target: join(REPO_DIR, "skills") },
-  { link: join(PI_DIR, "reminders"), target: join(REPO_DIR, "reminders") },
   { link: join(PI_DIR, "keybindings.json"), target: join(REPO_DIR, "keybindings.json") },
 ];
 
