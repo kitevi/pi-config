@@ -5,7 +5,8 @@ Pi reaches Deploy through its OpenAI-compatible Chat Completions API at
 `deploy`, authenticated by `$DEPLOY_API_KEY`, and `bootstrap.mjs` installs that
 file wholesale into `~/.pi/agent/models.json`.
 
-Every fact below was checked against the live endpoint on 2026-11-15.
+Every fact below was checked against the live endpoint on 2026-11-15; the
+checkpoint switch to 1214 was re-checked on 2026-12-15.
 Re-check before trusting a number: Deploy's own docs disagree with each other
 and with the API, so treat the live endpoint as the only authority.
 
@@ -48,7 +49,7 @@ search if the model changes:
 probe() { curl -s -o /dev/null -w '%{http_code}\n' \
   https://api-cdn.deploy.com/api/v1/chat/completions \
   -H "Authorization: Bearer $DEPLOY_API_KEY" -H 'Content-Type: application/json' \
-  -d "{\"model\":\"deepseek-ai/deepseek-v4.1-flash-1017\",\"max_completion_tokens\":$1,
+  -d "{\"model\":\"deepseek-ai/deepseek-v4.1-flash-1214\",\"max_completion_tokens\":$1,
        \"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: OK\"}]}"; }
 probe 1048541   # 200
 probe 1048542   # 400
@@ -63,7 +64,8 @@ pi's own threshold compacts. The gateway has no separate output cap, so `maxToke
 
 ## Reasoning
 
-The model reasons by default (the documented default effort is `high`).
+The model reasons by default (the documented default effort is `high`); the
+1214 checkpoint matches 1017 on every reasoning probe below.
 Reasoning arrives as `reasoning_content` on the message and on stream deltas,
 and usage reports `completion_tokens_details.reasoning_tokens`. That is the
 DeepSeek shape, and pi reads it whatever `thinkingFormat` is set.
@@ -124,18 +126,20 @@ Each of these was probed and returned 200, so it needs no override:
 ## Cost
 
 [Models & Pricing](https://docs.deploy.com/models-and-pricing.md) lists USD per
-million tokens: input $0.10, output $0.35, cache read $0.003. Caching is
+million tokens: input $0.10, output $0.35, cache read $0.003 (the same rates
+for 1214 as for 1017, re-checked 2026-12-15). Caching is
 automatic with no write surcharge, so `cacheWrite` is `0`. Reasoning tokens are
 billed as output.
 
 ## Naming
 
-`/models` lists the checkpoint as `deepseek-ai/deepseek-v4.1-flash-1017`, and
-that is the `id`. The bare `deepseek-ai/deepseek-v4.1-flash` also works but
-resolves to the same `-1017` model in the response. Unlike `opendesign`, the
-gateway's own id carries the checkpoint, so keep it. The provider id is
-`deploy` and the key variable is `DEPLOY_API_KEY`, which is the name Deploy's
-docs use.
+`/models` lists both `deepseek-ai/deepseek-v4.1-flash-1214` and the older
+`deepseek-ai/deepseek-v4.1-flash-1017`; Models & Pricing lists the same 1M
+context and $0.10/$0.35/$0.003 rates for both. Declare the 1214 id, which is
+the current checkpoint; the older 1017 id returned HTTP 500 on 2026-12-15
+probes while 1214 answered 200. Unlike `opendesign`, the gateway's own id
+carries the checkpoint, so keep it. The provider id is `deploy` and the key
+variable is `DEPLOY_API_KEY`, which is the name Deploy's docs use.
 
 ## Limits and errors
 
@@ -149,7 +153,7 @@ docs use.
 
 ```sh
 pi --list-models deploy
-pi --provider deploy --model deepseek-ai/deepseek-v4.1-flash-1017 "Reply with exactly: OK"
+pi --provider deploy --model deepseek-ai/deepseek-v4.1-flash-1214 "Reply with exactly: OK"
 ```
 
 ## When the provider is missing from `/model`

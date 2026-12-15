@@ -217,13 +217,13 @@ void describe("bootstrap model config", () => {
 			assert.equal(provider?.api, "openai-completions");
 			assert.match(provider?.apiKey ?? "", /^\$\{OPENDESIGN_API_KEY\}$/);
 			const models = provider?.models ?? [];
-			const deepseek = models.find((model) => model.id === "deepseek-v4.1-flash");
+			const deepseek = models.find((model) => model.id === "deepseek-v4.1-flash-1214");
 
-			assert.equal(deepseek?.contextWindow, 328000);
-			assert.equal(deepseek?.maxTokens, 128000);
+			assert.equal(deepseek?.contextWindow, 232000);
+			assert.equal(deepseek?.maxTokens, 32000);
 
-			// Only DeepSeek V4.1 Flash stays; the eco variant and every other gateway model stay out.
-			assert.deepEqual(models.map((model) => model.id), ["deepseek-v4.1-flash"]);
+			// Only DeepSeek V4.1 Flash 1214 stays; the 1017, eco, and every other gateway model stay out.
+			assert.deepEqual(models.map((model) => model.id), ["deepseek-v4.1-flash-1214"]);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}
@@ -256,7 +256,7 @@ void describe("bootstrap model config", () => {
 			assert.equal(provider?.baseUrl, "https://api-cdn.deploy.com/api/v1");
 			assert.equal(provider?.api, "openai-completions");
 			assert.match(provider?.apiKey ?? "", /^\$\{DEPLOY_API_KEY\}$/);
-			const deepseek = provider?.models?.find((model) => model.id === "deepseek-ai/deepseek-v4.1-flash-1017");
+			const deepseek = provider?.models?.find((model) => model.id === "deepseek-ai/deepseek-v4.1-flash-1214");
 
 			assert.equal(deepseek?.contextWindow, 1048576);
 			assert.equal(deepseek?.maxTokens, 384000);

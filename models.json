@@ -7,8 +7,8 @@
       "apiKey": "${OPENDESIGN_API_KEY}",
       "models": [
         {
-          "id": "deepseek-v4.1-flash",
-          "name": "DeepSeek V4.1 Flash 1017",
+          "id": "deepseek-v4.1-flash-1214",
+          "name": "DeepSeek V4.1 Flash 1214",
           "reasoning": true,
           "thinkingLevelMap": {
             "off": "none",
@@ -20,8 +20,8 @@
             "max": "max"
           },
           "input": ["text", "image"],
-          "contextWindow": 328000,
-          "maxTokens": 128000,
+          "contextWindow": 232000,
+          "maxTokens": 32000,
           "compat": {
             "thinkingFormat": "openrouter"
           }
@@ -34,8 +34,8 @@
       "apiKey": "${DEPLOY_API_KEY}",
       "models": [
         {
-          "id": "deepseek-ai/deepseek-v4.1-flash-1017",
-          "name": "DeepSeek V4.1 Flash 1017",
+          "id": "deepseek-ai/deepseek-v4.1-flash-1214",
+          "name": "DeepSeek V4.1 Flash 1214",
           "reasoning": true,
           "thinkingLevelMap": {
             "off": "none",
@@ -68,7 +68,7 @@
       "models": [
         {
           "id": "deeprelay/deepseek-v4.1-flash",
-          "name": "DeepSeek V4.1 Flash 1017",
+          "name": "DeepSeek V4.1 Flash",
           "reasoning": true,
           "thinkingLevelMap": {
             "off": "none",

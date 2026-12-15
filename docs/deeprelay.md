@@ -7,7 +7,8 @@ Pi reaches DeepRelay through its OpenAI-compatible Chat Completions API at
 
 Every fact below was checked against the live endpoint with pi 1.7.0 on
 2026-11-29 (GLM 5.4); the DeepSeek V4.1 Flash entry below was re-checked against
-the live catalog on 2026-12-10. Re-check before trusting a number: the catalog
+the live catalog on 2026-12-15 (the id is an alias; the catalog names no
+checkpoint). Re-check before trusting a number: the catalog
 refreshes hourly and models can disappear (`model_not_found`).
 
 ## Discover before you write
@@ -38,7 +39,7 @@ The catalog is the only source, so record it.
 
 ## Reasoning
 
-DeepSeek V4.1 Flash 1017 reasons by default. Reasoning arrives as `reasoning_content` on the
+DeepSeek V4.1 Flash reasons by default. Reasoning arrives as `reasoning_content` on the
 message and on stream deltas, with `completion_tokens_details.reasoning_tokens`
 in usage, which pi reads whatever `thinkingFormat` is set. Effort is top-level
 `reasoning_effort`, the auto-detected `openai` format, so the entry sets no

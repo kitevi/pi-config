@@ -8,7 +8,12 @@ models: `deepseek-v4.1-flash-fast` and `amazon-ergo-1.0-value`. It replaces the
 `/coralbricks-settings` or `ctrl+alt+c` toggle: `models.json` is the whole
 configuration.
 
-Every fact below was checked against the live endpoint on 2026-12-03. Re-check
+On 2026-12-15 CoralBricks' model page said it serves the December 14 release
+(1214) under the same unversioned `deepseek-v4.1-flash*` ids, so
+`deepseek-v4.1-flash-fast` already runs the 1214 checkpoint.
+
+Every fact below was checked against the live endpoint on 2026-12-03, unless
+noted. Re-check
 before trusting a number: CoralBricks renames and retires models (the catalog's
 `deprecatedSlugs`).
 
