@@ -293,9 +293,9 @@ void describe("bootstrap model config", () => {
 			assert.equal(provider?.baseUrl, "https://api.deeprelay.ai/v1");
 			assert.equal(provider?.api, "openai-completions");
 			assert.match(provider?.apiKey ?? "", /^\$\{DEEPRELAY_API_KEY\}$/);
-			const deepseek = provider?.models?.find((model) => model.id === "deeprelay/deepseek-v4.1-flash");
+			const deepseek = provider?.models?.find((model) => model.id === "deeprelay/deepseek-v4.1-flash-1214");
 
-			assert.deepEqual(provider?.models?.map((model) => model.id), ["deeprelay/deepseek-v4.1-flash"]);
+			assert.deepEqual(provider?.models?.map((model) => model.id), ["deeprelay/deepseek-v4.1-flash-1214"]);
 			assert.equal(deepseek?.contextWindow, 1048576);
 			assert.equal(deepseek?.maxTokens, 393216);
 			assert.equal(deepseek?.thinkingLevelMap?.off, "none");

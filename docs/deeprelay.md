@@ -6,10 +6,9 @@ Pi reaches DeepRelay through its OpenAI-compatible Chat Completions API at
 `bootstrap.mjs` installs that file wholesale into `~/.pi/agent/models.json`.
 
 Every fact below was checked against the live endpoint with pi 1.7.0 on
-2026-11-29 (GLM 5.4); the DeepSeek V4.1 Flash entry below was re-checked against
-the live catalog on 2026-12-15 (the id is an alias; the catalog names no
-checkpoint). Re-check before trusting a number: the catalog
-refreshes hourly and models can disappear (`model_not_found`).
+2026-11-29 (GLM 5.4); the DeepSeek V4.1 Flash 1214 entry below was re-checked
+against the live catalog on 2026-12-16. Re-check before trusting a number: the
+catalog refreshes hourly and models can disappear (`model_not_found`).
 
 ## Discover before you write
 
@@ -30,6 +29,11 @@ curl -s 'https://api.deeprelay.ai/v1/models?modality=chat' \
 | `reasoning_efforts` | the levels `thinkingLevelMap` forwards |
 | `"vision"` in `supported_parameters` | add `image` to `input` |
 | `status` | only `active` models |
+
+The catalog lists both `deeprelay/deepseek-v4.1-flash-1214` and the bare
+`deeprelay/deepseek-v4.1-flash`. Declare the `-1214` id: it names the current
+checkpoint, and both entries report the same `context_length` and
+`max_completion_tokens`.
 
 The gateway does not enforce either limit on the request: `max_tokens` and
 `max_completion_tokens` up to `1048576` on a 17-token prompt return 200, so
@@ -52,11 +56,11 @@ parameter. Use those headers, not the status: an unlisted value still returns
 200.
 
 Every catalog effort - `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` -
-is forwarded (probed 2026-12-10: each value echoed in
-`x-deeprelay-reasoning-effort` with no dropped parameter, and `none` produced
-no reasoning tokens). So `thinkingLevelMap` maps each level to itself, `off`
-included. This differs from GLM 5.4, the previous entry here, whose `none` the
-gateway dropped.
+is forwarded (probed 2026-12-10 and re-probed for 1214 on 2026-12-16: each value
+echoed in `x-deeprelay-reasoning-effort` with no dropped parameter, and `none`
+produced no reasoning tokens). So `thinkingLevelMap` maps each level to itself,
+`off` included. This differs from GLM 5.4, the previous entry here, whose
+`none` the gateway dropped.
 ## Compat: none needed
 
 Each of these was probed on this gateway (2026-11-29, against the previous GLM 5.4
@@ -85,7 +89,7 @@ The plan draws are why this is the only model declared here. The DeepRelay flat
 plan ($0.99/month, 500M input + 50M output tokens) weights each covered model
 by a published `usage_factor_milli` on `/models` (missing = the default 1.0x):
 
-- `deepseek-v4.1-flash` x1 - the omitted-field default
+- `deepseek-v4.1-flash-1214` x1 - the omitted-field default
 - `glm-5.3-flash` x1.75, `glm-5.3` x12, `glm-5.4` x12, `kimi-k3.1-pro` x30
 
 Pay-as-you-go list rates are separate from the plan draw: DeepSeek bills double
@@ -96,7 +100,7 @@ hour.
 
 ```sh
 pi --list-models deeprelay
-pi --provider deeprelay --model deeprelay/deepseek-v4.1-flash "Reply with exactly: OK"
+pi --provider deeprelay --model deeprelay/deepseek-v4.1-flash-1214 "Reply with exactly: OK"
 ```
 
 If the provider is missing from `/model`, `$DEEPRELAY_API_KEY` was not set in
