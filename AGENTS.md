@@ -42,6 +42,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 
 - `settings.json` sets `codemode.mode` to `only`; MCP servers are reachable only from codemode scripts.
 - `extensions/codemode-output-cap.ts` implements the codemode return cap described in the "Codemode output" section of `APPEND_SYSTEM.md`.
+- `extensions/codemode-goal.ts` adds one reminder after a turn that sent a codemode script without its `// @goal:` line, once per session branch — see `docs/codemode-goal.md`.
 - `coralbricks` models (`models.json`) send `X-Coral-Pricing: cache-optimized` as a provider header and record that plan's prices, with a cache-write rate equal to input plus write because the gateway reports every uncached prompt token as `cache_write_tokens` — see `docs/coralbricks.md`.
 - `opendesign` (`models.json`) declares only `deepseek-v4.1-flash-1214` (not the older `deepseek-v4.1-flash` 1017 or the `-eco` variant) and records the gateway `context_budget`/`output_budget`, never a catalog `context_limit` - see `docs/opendesign.md`.
 - `deploy` models (`models.json`) need `compat.supportsDeveloperRole: false` because the gateway silently ignores `developer` messages while reasoning, and they record the measured `prompt + completion` limit as `contextWindow` — see `docs/deploy.md`.

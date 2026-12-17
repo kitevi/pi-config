@@ -10,17 +10,19 @@
 
 # Codemode scripts
 
-Write the script in plain JavaScript. Pi does not transpile it, so TypeScript syntax fails at parse time (`const files: Record<string, string> = {}`, `x as any`, `new Map<string, number>()`).
-
-Open every script with a goal line, so a compaction summary records why it ran and not only which calls it made:
+Start every script, the first one included, with a goal line: `// @goal:` and the outcome you want, in one line under 120 characters. The user's chat shows this line in place of the script, and a compaction summary keeps it as the reason the script ran:
 
 ```js
 // @goal: Count failing tests under src/
+const r = await tools.bash({ command: `npx vitest run src 2>&1 | tail -5` });
+text(r.output);
 ```
 
-- Put it in the comment block that opens the script, above the first line of code. Blank lines are skipped, and a goal further down is not read.
-- Keep `// @options:` as the first line when you use it: Pi rejects it anywhere else, so the goal goes after it.
-- One line, under 120 characters, naming the outcome you want rather than the calls you make.
+- Name the outcome you want, not the calls you make.
+- Put it above the first line of code. Blank lines are skipped, and a goal further down is not read.
+- When you use `// @options:`, keep it as the first line, since Pi rejects it anywhere else, and put the goal line right after it.
+
+Write the script in plain JavaScript. Pi does not transpile it, so TypeScript syntax fails at parse time (`const files: Record<string, string> = {}`, `x as any`, `new Map<string, number>()`).
 
 `await` every tool call. An unawaited call is a Promise, so its fields read as `undefined` instead of the tool's result.
 

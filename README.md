@@ -34,6 +34,8 @@ npm run setup
 
 `extensions/codemode-render.ts` changes how collapsed codemode rows look, never what the model sees. A script that opens with the `// @options:` and `// @goal:` lines `APPEND_SYSTEM.md` asks for shows only those lines; nested calls show their main argument, such as `✓ read src/a.ts · offset=1 · limit=80`, instead of argument JSON; and a failed script's `Script error:` leads the output preview. Pi's own codemode renderer still draws the row, so timers, costs, and the `Ctrl+O` expanded view stay pi's. Collapsed rows no longer highlight the whole script, so they cost less to draw than pi's built-in rows.
 
+`extensions/codemode-goal.ts` adds one reminder to the session after a turn that sent a script without its `// @goal:` line, once per session branch. A model copies its own earlier scripts, so one that leaves the line out of its first script tends to leave it out for the whole session; in the measurements, every script after the reminder had the line. The spec and the measurements are in [`docs/codemode-goal.md`](docs/codemode-goal.md).
+
 ## Compaction
 
 Compaction is handled by [`@sting8k/pi-vcc`](https://github.com/sting8k/pi-vcc), a package extension listed in `settings.json`. It writes structured, transcript-preserving summaries without a model call. `pi-vcc-config.json` sets `overrideDefaultCompaction: true`, so it handles `/compact` and automatic compaction too, not only `/pi-vcc`. Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were.
@@ -100,6 +102,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `git-editor-guard.ts` — stops git from spawning an interactive editor inside agent `bash` calls
   - `codemode-output-cap.ts` — caps the codemode return at 30,000 characters and spills the rest to a temp file
   - `codemode-render.ts` — collapsed codemode rows show the script's `// @options:` and `// @goal:` lines and short nested-call arguments ([Codemode](#codemode))
+  - `codemode-goal.ts` — reminds the model once per session branch to open codemode scripts with `// @goal:` ([Codemode](#codemode))
   - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and blacklists `opencode-go` models under $100/month (plus `hy4-flash`/`glm-5.3`); free models stay
   - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
@@ -112,7 +115,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
 - `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
 - `pi-vcc-config.json` — the pi-vcc settings: `overrideDefaultCompaction: true`, so it owns `/compact` and automatic compaction
-- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md)
+- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.
