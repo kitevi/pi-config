@@ -122,25 +122,25 @@
           }
         },
         {
-          "id": "amazon-ergo-1.0-value",
-          "name": "Amazon Ergo 1.0",
+          "id": "deepseek-v4.1-flash-abliterated-fast",
+          "name": "DeepSeek V4.1 Flash Abliterated Fast",
           "reasoning": true,
           "thinkingLevelMap": {
             "off": "none",
             "minimal": null,
-            "low": null,
+            "low": "low",
             "medium": null,
             "high": "high",
             "xhigh": null,
-            "max": null
+            "max": "max"
           },
-          "input": ["text"],
+          "input": ["text", "image"],
           "contextWindow": 1048576,
           "maxTokens": 131072,
           "cost": {
             "input": 0.6,
-            "output": 1.8,
-            "cacheRead": 0.018,
+            "output": 1.99,
+            "cacheRead": 0.06,
             "cacheWrite": 0.6
           },
           "compat": {
