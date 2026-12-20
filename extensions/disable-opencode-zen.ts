@@ -11,8 +11,7 @@
  * model picked by accident can burn the whole subscription. Re-registering
  * `opencode-go` with a filtered catalog replaces its model list (definitions,
  * auth, and streaming stay the built-in provider's): only
- * `deepseek-v4.1-flash` and models whose id contains `contributor` or `free`
- * are offered. Everything else is hidden, including the other paid tiers and
+ * `deepseek-v4.1-flash` and models whose id contains `free` are offered. Everything else is hidden, including the other paid tiers and
  * the non-chat classifiers. Change `isAllowedOpenCodeGoModel` to adjust the
  * allowlist.
  */
@@ -20,9 +19,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAllBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 
 const ALLOWLISTED_MODEL_IDS: ReadonlySet<string> = new Set(["deepseek-v4.1-flash"]);
-const ALLOWLISTED_MODEL_NAME_PARTS = ["contributor", "free"] as const;
+const ALLOWLISTED_MODEL_NAME_PARTS = ["free"] as const;
 
-/** Go models to offer: the allowlisted ids plus contributor/free models. */
+/** Go models to offer: the allowlisted ids plus free models. */
 export function isAllowedOpenCodeGoModel(id: string): boolean {
 	return (
 		ALLOWLISTED_MODEL_IDS.has(id) ||

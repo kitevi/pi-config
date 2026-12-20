@@ -56,6 +56,10 @@ pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MC
 
 `extensions/keenable.ts` registers [Keenable](https://keenable.ai)'s MCP server as `keenable`, so codemode scripts call `tools.mcp__keenable__search_web_pages` and `tools.mcp__keenable__fetch_page_content`. With `KEENABLE_API_KEY` set, it sends the key; without it, Keenable's free public tier answers, rate-limited per IP address with an hourly cap, and the first rate-limited call of a session adds a note to the chat, which the model never sees, that a key lifts the limit. An extension registers it because pi fails an `mcp.json` server whose header names an unset variable. The spec is [`docs/keenable.md`](docs/keenable.md).
 
+## OpenCode Free
+
+`extensions/opencode-free.ts` registers a separate `opencode-free` provider for OpenCode Zen's zero-cost models. It impersonates the OpenCode CLI's free-tier request shape (Bun's TLS cipher list, the `<env>` block, OpenCode's official `read` tool, and CLI identity headers) and authenticates with `Bearer public`, so it needs no OpenCode key and leaves `opencode-go` and `OPENCODE_API_KEY` alone. The models come from pi-ai's built-in OpenCode catalog. The spec is [`docs/opencode-free.md`](docs/opencode-free.md).
+
 ## HBM companion
 
 In Java projects that map Hibernate entities with `.hbm.xml` files, the entity class shows none of its table mapping, relationships, fetching, cascades, filters, or ordering. After a turn whose `read`, `grep`, or `bash` call named such an entity's file under `src/main/java`, `extensions/hbm-companion.ts` adds one message to the session naming its companion mapping under `src/main/resources`, found in the class's package directory or the nearest parent package. It names each mapping once per session branch. The spec and the measurements behind it are in [`docs/hbm-companion.md`](docs/hbm-companion.md).
@@ -103,7 +107,8 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `codemode-output-cap.ts` — caps the codemode return at 30,000 characters and spills the rest to a temp file
   - `codemode-render.ts` — collapsed codemode rows show the script's `// @options:` and `// @goal:` lines and short nested-call arguments ([Codemode](#codemode))
   - `codemode-goal.ts` — reminds the model once per session branch to open codemode scripts with `// @goal:` ([Codemode](#codemode))
-  - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and allowlists `opencode-go` to `deepseek-v4.1-flash` plus models with `contributor` or `free` in the id
+  - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and allowlists `opencode-go` to `deepseek-v4.1-flash` plus models with `free` in the id
+  - `opencode-free.ts` — registers a separate `opencode-free` provider for OpenCode Zen's zero-cost models, impersonating the OpenCode CLI's free-tier fingerprint with `Bearer public` ([OpenCode Free](#opencode-free))
   - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
   - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
@@ -115,7 +120,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
 - `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
 - `pi-vcc-config.json` — the pi-vcc settings: `overrideDefaultCompaction: true`, so it owns `/compact` and automatic compaction
-- `docs/` — specs: the four provider runbooks above, [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md)
+- `docs/` — specs: the four provider runbooks above, [`opencode-free`](docs/opencode-free.md), [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.

@@ -41,29 +41,24 @@ void describe("disable-opencode-zen", () => {
 		assert.deepEqual(pi.registrations[1]?.name, "opencode-go");
 		const ids = (pi.registrations[1]?.config.models ?? []).map((model) => model.id).sort();
 		assert.deepEqual(ids, [
-			"beam-contributor",
 			"deepseek-v4.1-flash",
 			"iceman-contributor-free",
 			"muse-ember-1.1-free",
-			"muse-spark-1.2-contributor",
-			"muse-spark-1.3-contributor",
 			"subq-savant-1.4-free",
 		]);
 	});
 
-	void it("allows deepseek-v4.1-flash and ids containing contributor or free", () => {
+	void it("allows deepseek-v4.1-flash and ids containing free", () => {
 		for (const id of [
 			"deepseek-v4.1-flash",
-			"beam-contributor",
 			"iceman-contributor-free",
 			"muse-ember-1.1-free",
-			"muse-spark-1.2-contributor",
-			"muse-spark-1.3-contributor",
 			"subq-savant-1.4-free",
 		]) {
 			assert.equal(isAllowedOpenCodeGoModel(id), true, id);
 		}
 		for (const id of [
+			"beam-contributor",
 			"claude-haiku-5-5",
 			"gemini-decision-1",
 			"gpt-6-luna-decision",
@@ -74,6 +69,8 @@ void describe("disable-opencode-zen", () => {
 			"glm-5.3-flash",
 			"hy4-flash",
 			"glm-5.3",
+			"muse-spark-1.2-contributor",
+			"muse-spark-1.3-contributor",
 		]) {
 			assert.equal(isAllowedOpenCodeGoModel(id), false, id);
 		}
