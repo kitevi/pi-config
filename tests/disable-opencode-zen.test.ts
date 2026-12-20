@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "vitest";
-import plugin, { OPENCODE_GO_MODEL_BLACKLIST } from "../extensions/disable-opencode-zen.ts";
+import plugin, { isAllowedOpenCodeGoModel } from "../extensions/disable-opencode-zen.ts";
 
 interface ModelEntry {
 	id: string;
@@ -34,7 +34,7 @@ void describe("disable-opencode-zen", () => {
 		assert.deepEqual(pi.registrations[0]?.config, { models: [] });
 	});
 
-	void it("re-registers opencode-go without the blacklisted models", () => {
+	void it("re-registers opencode-go with only the allowlisted models", () => {
 		const pi = createMockPi();
 		plugin(pi as never);
 
@@ -43,39 +43,39 @@ void describe("disable-opencode-zen", () => {
 		assert.deepEqual(ids, [
 			"beam-contributor",
 			"deepseek-v4.1-flash",
-			"gemini-decision-1",
-			"gpt-6-luna-decision",
 			"iceman-contributor-free",
-			"jev-1.14",
 			"muse-ember-1.1-free",
+			"muse-spark-1.2-contributor",
+			"muse-spark-1.3-contributor",
 			"subq-savant-1.4-free",
 		]);
 	});
 
-	void it("blacklists every under-$100 Go tier plus hy4-flash and glm-5.3", () => {
-		for (const id of [
-			"claude-haiku-5-5",
-			"gpt-6-luna",
-			"kimi-k3",
-			"minimax-m3.1-flash",
-			"qwen3.8-flash",
-			"glm-5.3-flash",
-			"mimo-v2.6-flash",
-			"muse-spark-1.3-contributor",
-			"hy4-flash",
-			"glm-5.3",
-		]) {
-			assert.equal(OPENCODE_GO_MODEL_BLACKLIST.has(id), true, id);
-		}
-		// Temporary/free models and the surviving paid model stay offered.
+	void it("allows deepseek-v4.1-flash and ids containing contributor or free", () => {
 		for (const id of [
 			"deepseek-v4.1-flash",
 			"beam-contributor",
 			"iceman-contributor-free",
 			"muse-ember-1.1-free",
+			"muse-spark-1.2-contributor",
+			"muse-spark-1.3-contributor",
 			"subq-savant-1.4-free",
 		]) {
-			assert.equal(OPENCODE_GO_MODEL_BLACKLIST.has(id), false, id);
+			assert.equal(isAllowedOpenCodeGoModel(id), true, id);
+		}
+		for (const id of [
+			"claude-haiku-5-5",
+			"gemini-decision-1",
+			"gpt-6-luna-decision",
+			"jev-1.14",
+			"kimi-k3",
+			"minimax-m3.1-flash",
+			"qwen3.8-flash",
+			"glm-5.3-flash",
+			"hy4-flash",
+			"glm-5.3",
+		]) {
+			assert.equal(isAllowedOpenCodeGoModel(id), false, id);
 		}
 	});
 

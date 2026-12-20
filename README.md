@@ -103,7 +103,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `codemode-output-cap.ts` — caps the codemode return at 30,000 characters and spills the rest to a temp file
   - `codemode-render.ts` — collapsed codemode rows show the script's `// @options:` and `// @goal:` lines and short nested-call arguments ([Codemode](#codemode))
   - `codemode-goal.ts` — reminds the model once per session branch to open codemode scripts with `// @goal:` ([Codemode](#codemode))
-  - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and blacklists `opencode-go` models under $100/month (plus `hy4-flash`/`glm-5.3`); free models stay
+  - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and allowlists `opencode-go` to `deepseek-v4.1-flash` plus models with `contributor` or `free` in the id
   - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
   - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
