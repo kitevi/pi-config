@@ -36,6 +36,10 @@ npm run setup
 
 `extensions/codemode-goal.ts` adds one reminder to the session after a turn that sent a script without its `// @goal:` line, once per session branch. A model copies its own earlier scripts, so one that leaves the line out of its first script tends to leave it out for the whole session; in the measurements, every script after the reminder had the line. The spec and the measurements are in [`docs/codemode-goal.md`](docs/codemode-goal.md).
 
+## Retry
+
+`settings.json` sets `retry.enabled` to `false`, so Pi's built-in retry stays out of the way and [`@zeroclover/pi-retry`](https://github.com/ZeroClover/pi-extensions) is the only retrier. Pi's retry runs first and resets its budget before every pi-retry continuation, so leaving both on lets one failing request spend up to 44 attempts. pi-retry reads its own configuration from `pi-retry.json` in the agent directory, which this repository does not manage.
+
 ## Compaction
 
 Compaction is handled by [`@sting8k/pi-vcc`](https://github.com/sting8k/pi-vcc), a package extension listed in `settings.json`. It writes structured, transcript-preserving summaries without a model call. `pi-vcc-config.json` sets `overrideDefaultCompaction: true`, so it handles `/compact` and automatic compaction too, not only `/pi-vcc`. Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were.

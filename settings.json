@@ -50,6 +50,9 @@
   },
   "hideThinkingBlock": true,
   "cacheWarming": "idle",
+  "retry": {
+    "enabled": false
+  },
   "compaction": {
     "keepRecentTokens": 20000
   },
