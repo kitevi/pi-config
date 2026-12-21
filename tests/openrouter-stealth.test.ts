@@ -11,7 +11,7 @@ import {
 import { getAllBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { ModelRuntime, type ProviderConfig, type ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, it, vi } from "vitest";
-import plugin, { isFreeOrStealthModelId } from "../extensions/openrouter-free-stealth.ts";
+import plugin, { isStealthModelId } from "../extensions/openrouter-stealth.ts";
 
 const OPENROUTER = "https://openrouter.ai/api/v1";
 const ZERO = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -78,7 +78,7 @@ function refresh(config: ProviderConfig, stored: ModelsStoreEntry | undefined): 
 }
 
 const keys = (models: ReadonlyArray<{ id: string; type?: string }>) => models.map((model) => `${model.type ?? "chat"}:${model.id}`);
-const builtinFreeAndStealth = () => getAllBuiltinModels("openrouter").filter((model) => isFreeOrStealthModelId(model.id));
+const builtinStealth = () => getAllBuiltinModels("openrouter").filter((model) => isStealthModelId(model.id));
 
 function createRuntime(options: { modelsPath?: string; key?: string; store?: InMemoryModelsStore } = {}) {
 	const credentials = new InMemoryCredentialStore();
@@ -94,22 +94,18 @@ function createRuntime(options: { modelsPath?: string; key?: string; store?: InM
 	})();
 }
 
-void describe("openrouter-free-stealth", () => {
+void describe("openrouter-stealth", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
 	});
 
-	void it("offers OpenRouter's free variants, its free router, and stealth models", () => {
+	void it("offers stealth models only, not free ones or OpenRouter's free router", () => {
+		assert.equal(isStealthModelId("stealth/space-bunny-alpha"), true);
 		for (const id of [
+			"openrouter/free",
 			"z-ai/glm-5.3:free",
 			"~z-ai/glm-latest:free",
 			"perplexity/pplx-decider-v1.3:free",
-			"openrouter/free",
-			"stealth/space-bunny-alpha",
-		]) {
-			assert.equal(isFreeOrStealthModelId(id), true, id);
-		}
-		for (const id of [
 			"z-ai/glm-5.3",
 			"~deepseek/deepseek-flash-latest",
 			"openrouter/auto",
@@ -119,37 +115,41 @@ void describe("openrouter-free-stealth", () => {
 			"acme/model:free-trial",
 			"stealthy/model",
 		]) {
-			assert.equal(isFreeOrStealthModelId(id), false, id);
+			assert.equal(isStealthModelId(id), false, id);
 		}
 	});
 
-	void it("registers the free and stealth models of pi's built-in OpenRouter catalog, without endpoints", () => {
-		const models = register().models ?? [];
-		assert.ok(keys(models).includes("chat:openrouter/free"));
-		assert.deepEqual(keys(models), keys(builtinFreeAndStealth()));
-		for (const model of models) {
-			assert.equal("baseUrl" in model || "provider" in model, false, model.id);
-		}
-	});
-
-	void it("leaves pi's OpenRouter provider only free and stealth models, at the endpoint models.json sets", async () => {
-		const runtime = await createRuntime();
-		assert.ok(runtime.getModels("openrouter").some((model) => !isFreeOrStealthModelId(model.id)));
+	void it("leaves pi's OpenRouter provider empty while no stealth model is live", async () => {
+		const store = new InMemoryModelsStore();
+		const catalog = getAllBuiltinModels("openrouter").filter((model) => !isStealthModelId(model.id));
+		await store.write("openrouter", { models: [...catalog, GLM_FREE] });
+		const runtime = await createRuntime({ store });
 		runtime.registerProvider("openrouter", register());
 		await runtime.refresh({ allowNetwork: false });
 		assert.equal(runtime.getError(), undefined);
-		assert.deepEqual(keys(runtime.getAllModels("openrouter")), keys(builtinFreeAndStealth()));
-		assert.equal(runtime.getModel("openrouter", "openrouter/free")?.baseUrl, OPENROUTER);
+		assert.deepEqual(keys(runtime.getAllModels("openrouter")), []);
+	});
 
-		const dir = await mkdtemp(join(tmpdir(), "openrouter-free-stealth-"));
+	void it("leaves pi's OpenRouter provider only stealth models, at the endpoint models.json sets", async () => {
+		const store = new InMemoryModelsStore();
+		await store.write("openrouter", { models: [...getAllBuiltinModels("openrouter"), GLM_FREE, SPACE_BUNNY] });
+		const runtime = await createRuntime({ store });
+		assert.ok(runtime.getModels("openrouter").some((model) => !isStealthModelId(model.id)));
+		runtime.registerProvider("openrouter", register());
+		await runtime.refresh({ allowNetwork: false });
+		assert.equal(runtime.getError(), undefined);
+		assert.deepEqual(keys(runtime.getAllModels("openrouter")), [...keys(builtinStealth()), "chat:stealth/space-bunny-alpha"]);
+		assert.equal(runtime.getModel("openrouter", SPACE_BUNNY.id)?.baseUrl, OPENROUTER);
+
+		const dir = await mkdtemp(join(tmpdir(), "openrouter-stealth-"));
 		try {
 			const modelsPath = join(dir, "models.json");
 			await writeFile(modelsPath, JSON.stringify({ providers: { openrouter: { baseUrl: "https://us.openrouter.ai/api/v1" } } }));
-			const regional = await createRuntime({ modelsPath });
+			const regional = await createRuntime({ modelsPath, store });
 			regional.registerProvider("openrouter", register());
 			await regional.refresh({ allowNetwork: false });
 			assert.equal(regional.getError(), undefined);
-			assert.equal(regional.getModel("openrouter", "openrouter/free")?.baseUrl, "https://us.openrouter.ai/api/v1");
+			assert.equal(regional.getModel("openrouter", SPACE_BUNNY.id)?.baseUrl, "https://us.openrouter.ai/api/v1");
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}
@@ -157,18 +157,18 @@ void describe("openrouter-free-stealth", () => {
 
 	void it("filters the OpenRouter catalog pi saved, falling back to the built-in one while none is saved", async () => {
 		const config = register();
-		const otherProvider = { ...GLM_FREE, provider: "vercel-ai-gateway" } as AnyModel;
-		const saved = { models: [...getAllBuiltinModels("openrouter"), SPACE_BUNNY, otherProvider] };
-		assert.deepEqual(keys(await refresh(config, saved)), [...keys(builtinFreeAndStealth()), "chat:stealth/space-bunny-alpha"]);
-		assert.deepEqual(keys(await refresh(config, undefined)), keys(builtinFreeAndStealth()));
-		assert.deepEqual(keys(await refresh(config, { models: [otherProvider] })), keys(builtinFreeAndStealth()));
+		const otherProvider = { ...SPACE_BUNNY, provider: "vercel-ai-gateway" } as AnyModel;
+		const saved = { models: [...getAllBuiltinModels("openrouter"), GLM_FREE, SPACE_BUNNY, otherProvider] };
+		assert.deepEqual(keys(await refresh(config, saved)), [...keys(builtinStealth()), "chat:stealth/space-bunny-alpha"]);
+		assert.deepEqual(keys(await refresh(config, undefined)), keys(builtinStealth()));
+		assert.deepEqual(keys(await refresh(config, { models: [otherProvider] })), keys(builtinStealth()));
 	});
 
-	void it("offers the free and stealth models of pi's own OpenRouter refresh, as pi defines them", async () => {
-		const paid = getAllBuiltinModels("openrouter").find((model) => model.type === "chat" && !isFreeOrStealthModelId(model.id));
-		const builtinFree = getAllBuiltinModels("openrouter").find((model) => model.type === "chat" && model.id.endsWith(":free"));
-		assert.ok(paid && builtinFree);
-		// pi.dev lists the two models pi's built-in catalog lacks; the key may use them, one built-in free model, and one paid model.
+	void it("offers the stealth models of pi's own OpenRouter refresh, as pi defines them", async () => {
+		const paid = getAllBuiltinModels("openrouter").find((model) => model.type === "chat" && !isStealthModelId(model.id));
+		const router = getAllBuiltinModels("openrouter").find((model) => model.id === "openrouter/free");
+		assert.ok(paid && router);
+		// pi.dev lists the two models pi's built-in catalog lacks; the key may use them, the free router, and one paid model.
 		const requests: string[] = [];
 		vi.stubGlobal("fetch", async (input: string | URL | Request) => {
 			const url = input instanceof Request ? input.url : String(input);
@@ -177,7 +177,7 @@ void describe("openrouter-free-stealth", () => {
 				return Response.json([GLM_FREE, SPACE_BUNNY], { headers: { "last-modified": new Date().toUTCString() } });
 			}
 			if (url === `${OPENROUTER}/models/user`) {
-				return Response.json({ data: [GLM_FREE, SPACE_BUNNY, builtinFree, paid].map(({ id }) => ({ id })) });
+				return Response.json({ data: [GLM_FREE, SPACE_BUNNY, router, paid].map(({ id }) => ({ id })) });
 			}
 			return new Response("Not Found", { status: 404 });
 		});
@@ -190,7 +190,7 @@ void describe("openrouter-free-stealth", () => {
 		// The refresh that saves a catalog filters the one saved before it; the next refresh offers the new one.
 		await runtime.refresh({ allowNetwork: false, providers });
 		const chat = runtime.getModels("openrouter");
-		assert.deepEqual(keys(chat).sort(), keys([builtinFree, GLM_FREE, SPACE_BUNNY]).sort());
+		assert.deepEqual(keys(chat).sort(), keys([SPACE_BUNNY]).sort());
 		assert.deepEqual(runtime.getModel("openrouter", SPACE_BUNNY.id), { ...SPACE_BUNNY, headers: undefined });
 		// The extension sends no requests of its own, and pi's saved catalog keeps the paid models it found.
 		assert.deepEqual(new Set(requests.map((url) => url.split("?")[0])), new Set([
