@@ -51,6 +51,9 @@
   },
   "defaultThinkingLevel": "max",
   "hideThinkingBlock": true,
+  "markdown": {
+    "showLinkUrls": true
+  },
   "cacheWarming": "idle",
   "retry": {
     "enabled": false
