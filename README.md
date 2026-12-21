@@ -64,6 +64,10 @@ pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MC
 
 `extensions/opencode-free.ts` registers a separate `opencode-free` provider for OpenCode Zen's zero-cost models. It impersonates the OpenCode CLI's free-tier request shape (Bun's TLS cipher list, the `<env>` block, OpenCode's official `read` tool, and CLI identity headers) and authenticates with `Bearer public`, so it needs no OpenCode key and leaves `opencode-go` and `OPENCODE_API_KEY` alone. The models come from pi-ai's built-in OpenCode catalog. The spec is [`docs/opencode-free.md`](docs/opencode-free.md).
 
+## OpenRouter free and stealth
+
+`extensions/openrouter-free-stealth.ts` narrows pi's built-in `openrouter` provider to OpenRouter's free models (`:free` ids and the `openrouter/free` router) and its stealth models (`stealth/*`), so `/model`, `--list-models`, and `--model` offer nothing paid from OpenRouter. The list follows the OpenRouter catalog that pi refreshes and saves itself (pi.dev's newest, narrowed to the models the key may use), so free and stealth models appear and disappear without a pi release; the extension sends no requests and holds no model list. Authentication stays the built-in provider's, such as `OPENROUTER_API_KEY`. The spec is [`docs/openrouter-free-stealth.md`](docs/openrouter-free-stealth.md).
+
 ## HBM companion
 
 In Java projects that map Hibernate entities with `.hbm.xml` files, the entity class shows none of its table mapping, relationships, fetching, cascades, filters, or ordering. After a turn whose `read`, `grep`, or `bash` call named such an entity's file under `src/main/java`, `extensions/hbm-companion.ts` adds one message to the session naming its companion mapping under `src/main/resources`, found in the class's package directory or the nearest parent package. It names each mapping once per session branch. The spec and the measurements behind it are in [`docs/hbm-companion.md`](docs/hbm-companion.md).
@@ -113,6 +117,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `codemode-goal.ts` — reminds the model once per session branch to open codemode scripts with `// @goal:` ([Codemode](#codemode))
   - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and allowlists `opencode-go` to `deepseek-v4.1-flash` plus models with `free` in the id
   - `opencode-free.ts` — registers a separate `opencode-free` provider for OpenCode Zen's zero-cost models, impersonating the OpenCode CLI's free-tier fingerprint with `Bearer public` ([OpenCode Free](#opencode-free))
+  - `openrouter-free-stealth.ts` — narrows the built-in `openrouter` provider to free and stealth models, following the OpenRouter catalog pi saves ([OpenRouter free and stealth](#openrouter-free-and-stealth))
   - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
   - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
@@ -124,7 +129,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
 - `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
 - `pi-vcc-config.json` — the pi-vcc settings: `overrideDefaultCompaction: true`, so it owns `/compact` and automatic compaction
-- `docs/` — specs: the four provider runbooks above, [`opencode-free`](docs/opencode-free.md), [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md)
+- `docs/` — specs: the four provider runbooks above, [`opencode-free`](docs/opencode-free.md), [`openrouter-free-stealth`](docs/openrouter-free-stealth.md), [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.
