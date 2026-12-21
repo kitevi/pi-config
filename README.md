@@ -22,7 +22,7 @@ npm run setup
 
 ## Skill index
 
-`extensions/skill-guide.ts` inserts when to use each loaded skill into the chat when pi starts and again on `/guide`. The index is TUI-only and never reaches the model. Configure it in `DEFAULT_SKILL_GUIDE_CONFIG` at the top of the file, then `/reload`.
+`extensions/skill-guide.ts` inserts when to use each loaded skill into the chat when pi starts and again on `/guide`. The index is TUI-only and never reaches the model, and it leaves out skills only the model uses, such as `context-retrieval`. Configure it in `DEFAULT_SKILL_GUIDE_CONFIG` at the top of the file, then `/reload`.
 
 ## Desktop notifications
 
@@ -50,7 +50,11 @@ npm run setup
 
 ## Compaction
 
-Compaction is handled by [`@sting8k/pi-vcc`](https://github.com/sting8k/pi-vcc), a package extension listed in `settings.json`. It writes structured, transcript-preserving summaries without a model call. `pi-vcc-config.json` sets `overrideDefaultCompaction: true`, so it handles `/compact` and automatic compaction too, not only `/pi-vcc`. Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were.
+Compaction is handled by [`@foliox/transparent-compact-pi`](https://github.com/felixwoolford/transparent-compact-pi), a package extension listed in `settings.json`. It handles `/compact` and automatic compaction without a setting or a model call: user messages and the model's replies stay as they were written, each tool call shrinks to one line, and thinking and most tool output are left out. Very long messages are cut, and the oldest parts are trimmed once the summary passes 25% of the context window. It replaced pi-vcc because it kept far more of a long session at the same cost ([measurements](docs/compact-by-window.md#why-transparent-compact)). Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were.
+
+When the model needs something that was left out, it asks `context_lookup`, where a subagent on the current model searches the session file, so a lookup does cost a model call. `/compact-settings` saves global changes to `~/.pi/agent/settings.json`, which `npm run setup` replaces; put a setting that should last under `transparentCompact` in this repo's `settings.json`.
+
+`extensions/compact-by-window.ts` sets when automatic compaction runs from the size of the model's context window, so no model needs a setting of its own. Once a task is finished, pi compacts a context over 70% of the window, and over 200,000 tokens in any window. While a task runs, pi waits until the window is nearly full. Small windows also get a smaller reserve and tail, because pi's fixed numbers leave a 32k local model no room to work. The limits by window size and the measurements are in [`docs/compact-by-window.md`](docs/compact-by-window.md).
 
 ## Meter
 
@@ -106,7 +110,6 @@ In Java projects that map Hibernate entities with `.hbm.xml` files, the entity c
    - `settings.json` → `~/.pi/agent/settings.json`
    - `mcp.json` → `~/.pi/agent/mcp.json`
    - `models.json` → `~/.pi/agent/models.json`
-   - `pi-vcc-config.json` → `~/.pi/agent/pi-vcc-config.json`
 
 Paths this repository does not declare are never touched. Leftovers from removed packages, renamed configuration, or earlier bootstrap versions otherwise stay on disk after setup; delete `~/.pi`, rerun setup, and reload Pi for a large configuration change (`AGENTS.md` rule 4).
 
@@ -122,6 +125,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `codemode-output-hint.ts` — names the saved full text where pi cut a long codemode return ([Codemode](#codemode))
   - `codemode-render.ts` — collapsed codemode rows show the script's `// @options:` and `// @goal:` lines and short nested-call arguments ([Codemode](#codemode))
   - `codemode-goal.ts` — reminds the model once per session branch to open codemode scripts with `// @goal:` ([Codemode](#codemode))
+  - `compact-by-window.ts` — sets pi's compaction limits from the context window size ([Compaction](#compaction))
   - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and allowlists `opencode-go` to `deepseek-v4.1-flash` plus models with `free` in the id, following the Go catalog pi saves
   - `opencode-free.ts` — registers a separate `opencode-free` provider for OpenCode Zen's zero-cost models, impersonating the OpenCode CLI's free-tier fingerprint with `Bearer public` ([OpenCode Free](#opencode-free))
   - `openrouter-stealth.ts` — narrows the built-in `openrouter` provider to stealth models, following the OpenRouter catalog pi saves ([OpenRouter stealth](#openrouter-stealth))
@@ -134,8 +138,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `keybindings.json` — unbinds the built-in commands on `Ctrl+P` so `footer-veil` can own it
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
 - `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
-- `pi-vcc-config.json` — the pi-vcc settings: `overrideDefaultCompaction: true`, so it owns `/compact` and automatic compaction
-- `docs/` — specs: the four provider runbooks above, [`opencode-free`](docs/opencode-free.md), [`openrouter-stealth`](docs/openrouter-stealth.md), [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md)
+- `docs/` — specs: the four provider runbooks above, [`opencode-free`](docs/opencode-free.md), [`openrouter-stealth`](docs/openrouter-stealth.md), [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md), [`compact-by-window`](docs/compact-by-window.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.
@@ -148,6 +151,6 @@ Re-run `npm run setup` any time you change files in this repo or set up a new ma
 
 ## Note
 
-All JSON config files (`settings.json`, `mcp.json`, `models.json`, and `pi-vcc-config.json`) are **fully replaced** on every `npm run setup`. Any local pi settings not tracked in this repo will be overwritten.
+All JSON config files (`settings.json`, `mcp.json`, and `models.json`) are **fully replaced** on every `npm run setup`. Any local pi settings not tracked in this repo will be overwritten.
 
 If a JSON source file is removed from the repo, re-running setup backs the target up to `<target>.bak` and deletes it. `*.bak` files are gitignored.

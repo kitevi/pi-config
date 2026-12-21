@@ -23,11 +23,6 @@ const links = [
 // runtime keys the installation owns, kept when the repo file omits them.
 const OVERLAYS = [
   {
-    source: join(REPO_DIR, "pi-vcc-config.json"),
-    target: join(PI_DIR, "pi-vcc-config.json"),
-    label: "pi-vcc settings",
-  },
-  {
     source: join(REPO_DIR, "models.json"),
     target: join(PI_DIR, "models.json"),
     label: "model config",

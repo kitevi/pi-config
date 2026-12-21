@@ -1,9 +1,9 @@
 /**
  * Codemode goal
  *
- * APPEND_SYSTEM.md asks every codemode script to open with a `// @goal:` line: pi-vcc's compaction summary keeps it
- * as the reason the script ran, and codemode-render.ts shows it in place of the collapsed script. A model copies its
- * own earlier scripts, so one that leaves the line out of its first script tends to leave it out for the rest of the
+ * APPEND_SYSTEM.md asks every codemode script to open with a `// @goal:` line: a compaction summary keeps it as the
+ * reason the script ran, and codemode-render.ts shows it in place of the collapsed script. A model copies its own
+ * earlier scripts, so one that leaves the line out of its first script tends to leave it out for the rest of the
  * session. After a turn that sent a script without the line, this adds one reminder, once per session branch. It never
  * blocks or rewrites a script. See docs/codemode-goal.md.
  */
@@ -34,7 +34,7 @@ function scripts(message: TurnEndEvent["message"]): string[] {
 	);
 }
 
-/** Whether the comment lines that open a script include a goal line, read the way pi-vcc reads it. */
+/** Whether the comment lines that open a script include a goal line. */
 function hasGoalLine(code: string): boolean {
 	for (const raw of code.split("\n")) {
 		const line = raw.trim();

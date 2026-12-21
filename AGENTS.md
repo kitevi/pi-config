@@ -34,7 +34,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 |-----------|--------------|
 | `settings.json` | overlay at `~/.pi/agent/settings.json` |
 | `APPEND_SYSTEM.md` | managed copy at `~/.pi/agent/APPEND_SYSTEM.md` |
-| `pi-vcc-config.json`, `mcp.json`, `models.json` | overlay at `~/.pi/agent/` |
+| `mcp.json`, `models.json` | overlay at `~/.pi/agent/` |
 | `extensions/*.ts`, `prompts/`, `skills/`, `keybindings.json` | symlinked into `~/.pi/agent/` |
 | `bootstrap.mjs` | the reconciler that performs setup |
 
@@ -47,7 +47,8 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 - `opendesign` (`models.json`) declares only `deepseek-v4.1-flash-1214` (not the older `deepseek-v4.1-flash` 1017 or the `-eco` variant) and records the gateway `context_budget`/`output_budget`, never a catalog `context_limit` - see `docs/opendesign.md`.
 - `deploy` models (`models.json`) need `compat.supportsDeveloperRole: false` because the gateway silently ignores `developer` messages while reasoning, and they record the measured `prompt + completion` limit as `contextWindow` — see `docs/deploy.md`.
 - `deeprelay` (`models.json`) declares only `deepseek-v4.1-flash-1214`, whose plan usage factor is x1 (GLM 5.3/5.4 draw x12, Kimi K3.1 Pro x30) and whose every reasoning effort including `none` is forwarded; it records the catalog `context_length`/`max_completion_tokens` - see `docs/deeprelay.md`.
-- `pi-vcc-config.json` sets `overrideDefaultCompaction: true`, so the `@sting8k/pi-vcc` package extension handles `/compact` and automatic compaction, not only `/pi-vcc`; pi keeps the last `compaction.keepRecentTokens` (`settings.json`) as they were.
+- The `@foliox/transparent-compact-pi` package extension handles `/compact` and automatic compaction without a setting or a model call; pi keeps the last `compaction.keepRecentTokens` (`settings.json`) as they were. Its own settings go under `transparentCompact` in `settings.json`, because `/compact-settings` saves global ones to the installed copy, which reconciliation overwrites.
+- `extensions/compact-by-window.ts` sets pi's compaction limits from the context window, never per model: pi compacts above 70% of the window or 200,000 tokens once a task is finished, and only near a full window while one runs; small windows get a smaller reserve and tail. pi has no such setting, so the extension wraps `SettingsManager.getCompactionSettings` for the session — see `docs/compact-by-window.md`.
 - `settings.json` sets `retry.enabled` to `false` so the `@zeroclover/pi-retry` package extension retries alone: pi's built-in retry runs first and resets its budget before every pi-retry continuation, so leaving it on multiplies the attempts behind each continuation.
 - `extensions/meter.ts` appends a `[pi meter: …]` line (context use, session cost, this run's turns and time) to every tool result the model sees; `METER_DISABLED_MODELS` turns it off per model.
 - `extensions/hbm-companion.ts` adds one message after a turn whose `read`, `grep`, or `bash` call named the file of a Java entity that has a companion `.hbm.xml` mapping, naming that mapping once per session branch — see `docs/hbm-companion.md`.

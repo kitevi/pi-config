@@ -163,29 +163,6 @@ void describe("bootstrap MCP config", () => {
 	});
 });
 
-void describe("bootstrap pi-vcc settings", () => {
-	void it("lets pi-vcc own compaction", async () => {
-		const home = await mkdtemp(join(tmpdir(), "pi-config-vcc-"));
-
-		try {
-			await runBootstrap(home);
-
-			const agentDir = join(home, ".pi", "agent");
-			const configPath = join(agentDir, "pi-vcc-config.json");
-			const parsed = JSON.parse(await readFile(configPath, "utf8")) as {
-				overrideDefaultCompaction?: boolean;
-			};
-			const repoCopy = JSON.parse(await readFile(join(repoRoot, "pi-vcc-config.json"), "utf8")) as unknown;
-
-			assert.deepEqual(parsed, repoCopy);
-			assert.equal(parsed.overrideDefaultCompaction, true);
-			await assert.rejects(lstat(join(agentDir, "compaction.json")), { code: "ENOENT" });
-		} finally {
-			await rm(home, { recursive: true, force: true });
-		}
-	});
-});
-
 void describe("bootstrap model config", () => {
 	void it("installs models.json declaring the opendesign provider", async () => {
 		const home = await mkdtemp(join(tmpdir(), "pi-config-models-"));

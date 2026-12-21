@@ -49,6 +49,8 @@ export const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
 		"show-me": "a picture would help",
 		"test-audit": "tests may be dead weight",
 	},
+	// Skills only the model uses. The guide is for the user, so it leaves them out.
+	hiddenSkills: ["context-retrieval"],
 };
 
 export interface SkillGuideConfig {
@@ -56,6 +58,7 @@ export interface SkillGuideConfig {
 	showOnStartup: boolean;
 	maxSummaryLength: number;
 	summaryOverrides: Record<string, string>;
+	hiddenSkills: string[];
 }
 
 export interface SkillGuideEntry {
@@ -90,7 +93,7 @@ export function collectSkillGuideEntries(
 	config: SkillGuideConfig,
 ): SkillGuideEntry[] {
 	return commands
-		.filter((command) => command.source === "skill")
+		.filter((command) => command.source === "skill" && !config.hiddenSkills.includes(baseSkillName(command.name)))
 		.map((command): SkillGuideEntry => {
 			const skill = baseSkillName(command.name);
 			const invocationName = command.name.startsWith("skill:") ? command.name : `skill:${command.name}`;

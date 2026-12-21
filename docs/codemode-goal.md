@@ -1,6 +1,6 @@
 # Codemode goal (`extensions/codemode-goal.ts`)
 
-`APPEND_SYSTEM.md` asks every codemode script to open with a `// @goal:` line. pi-vcc's compaction summary keeps that line as the reason the script ran, and `extensions/codemode-render.ts` shows it in place of the collapsed script. A model copies its own earlier scripts, so one that leaves the line out of its first script tends to leave it out for the rest of the session. `extensions/codemode-goal.ts` adds one reminder after a turn that sent a script without the line. This page is the spec and the record of the measurements behind it.
+`APPEND_SYSTEM.md` asks every codemode script to open with a `// @goal:` line. The compaction summary keeps only the first 160 characters of a script, so an opening goal line survives as the reason the script ran, and `extensions/codemode-render.ts` shows it in place of the collapsed script. A model copies its own earlier scripts, so one that leaves the line out of its first script tends to leave it out for the rest of the session. `extensions/codemode-goal.ts` adds one reminder after a turn that sent a script without the line. This page is the spec and the record of the measurements behind it.
 
 Facts about pi below were checked against pi 1.10.0 on Linux on 2026-12-17.
 
@@ -14,7 +14,7 @@ Facts about pi below were checked against pi 1.10.0 on Linux on 2026-12-17.
 ## Trigger
 
 - A completed turn whose assistant message holds a `codemode` call whose script does not open with a goal line. When a turn sends several scripts, one without the line is enough.
-- The line is read the way pi-vcc reads it (`src/core/brief.ts`): blank lines are skipped, the `//` lines that open the script are read up to the first other line, and one of them must be `// @goal:` followed by text. A goal after the first line of code, an empty goal, or a goal in a `/* */` comment does not count.
+- Blank lines are skipped, the `//` lines that open the script are read up to the first other line, and one of them must be `// @goal:` followed by text. A goal after the first line of code, an empty goal, or a goal in a `/* */` comment does not count.
 - An aborted or failed turn ends the run, so it never adds the reminder; the next run's scripts decide.
 
 ## Message

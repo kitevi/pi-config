@@ -28,6 +28,7 @@ const config: SkillGuideConfig = {
 	summaryOverrides: {
 		"code-review": "Review a diff vs its spec.",
 	},
+	hiddenSkills: [],
 };
 
 const commands = [
@@ -188,6 +189,15 @@ void describe("skill guide entries", () => {
 		);
 		assert.strictEqual(entries[0]?.summary, "Review a diff vs its spec.");
 		assert.strictEqual(entries[1]?.summary, "Scan a codebase for…");
+	});
+
+	void it("leaves out hidden skills", () => {
+		const entries = collectSkillGuideEntries(commands, { ...config, hiddenSkills: ["code-review"] });
+
+		assert.deepStrictEqual(
+			entries.map((entry) => entry.skill),
+			["improve-codebase-architecture"],
+		);
 	});
 
 	void it("shortens long descriptions without cutting the final word in half", () => {

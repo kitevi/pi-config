@@ -50,9 +50,9 @@ _Avoid_: System reminder, nudge.
 
 **Compaction**:
 Replacing older session history with a summary while pi keeps the most recent
-messages as they were. The `@sting8k/pi-vcc` package extension writes the
-summary, configured by `pi-vcc-config.json` (`overrideDefaultCompaction: true`
-lets it handle `/compact` and automatic compaction, not only `/pi-vcc`).
+messages as they were. The `@foliox/transparent-compact-pi` package extension
+writes the summary, which it calls a checkpoint, for `/compact` and automatic
+compaction.
 _Avoid_: Summarization (that is the summary request inside a compaction), truncation.
 
 **Source of Truth**:
