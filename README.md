@@ -133,6 +133,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
   - `keenable.ts` — registers the `keenable` MCP server, with `KEENABLE_API_KEY` when it is set, and notes keyless rate limits in the chat ([Keenable](#keenable))
   - `hbm-companion.ts` — names an entity's companion `.hbm.xml` after a turn that read its Java class ([HBM companion](#hbm-companion))
+  - `update-config.ts` — `/update-config`, and the startup notice that this checkout is out of date ([Re-run / update](#re-run--update))
 - `skills/` — pi skills; `codebase-search/` holds the graph-search skill and its `scripts/cbm` wrapper
 - `settings.json` — pi settings and the installed package list; also the repo's record of every setting
 - `keybindings.json` — unbinds the built-in commands on `Ctrl+P` so `footer-veil` can own it
@@ -148,6 +149,12 @@ The bootstrap script is plain Node.js; the pi extensions in `extensions/` are Ty
 Re-run `npm run setup` any time you change files in this repo or set up a new machine. Reconciliation is offline — no network access is required.
 
 `bootstrap.mjs` resolves the repo from the script location, so it works even if you invoke it outside the repo root.
+
+To get the latest commit from inside pi, run `/update-config` (`extensions/update-config.ts`). It waits for a running response to finish, fast-forwards the checkout to `origin/main`, reconciles, and reloads pi. If local edits or commits are in the way, git refuses, your files stay as they are, and the chat shows git's reason. Run it in other open pi sessions too: with nothing left to pull, it still reconciles and reloads.
+
+Pi needs no restart afterwards, except to drop a tool that was removed from `defaultTools`, which its reload keeps active. Installed packages update separately, with `pi update --extensions`.
+
+Nothing updates on its own, so you can test local changes undisturbed. When pi starts in the TUI, it asks `origin` for its latest commit, without fetching it, and warns in the chat if the checkout lacks it. The model never sees the warning, and no session stores it.
 
 ## Note
 
