@@ -26,7 +26,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 
 - Do not build `tool_call` guards, shell parsers, path blocklists, or strict subcommand allowlists to force the model onto a tool. A coding agent has full shell access, so command filters are never a security boundary; they only create false blocks on normal project work and dead-ends that fight the model's post-trained instincts.
 - Make the intended tool the path of least resistance through prompt routing (`APPEND_SYSTEM.md`), tool descriptions, and self-sufficient tool outputs (such as returning the page text preview, fresh element refs, saved file paths, and recovery hints directly in the result).
-- Reserve mechanical checks for true runtime invariants — such as stopping git from hanging on an interactive terminal editor (`extensions/git-editor-guard.ts`).
+- Reserve mechanical checks for true runtime invariants — such as stopping git from hanging on an interactive terminal editor (`shellCommandPrefix` in `settings.json`).
 
 ## Sources and runtime targets
 
@@ -41,7 +41,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 ## Behavior that affects how you work
 
 - `settings.json` sets `codemode.mode` to `only`; MCP servers are reachable only from codemode scripts.
-- `extensions/codemode-output-cap.ts` implements the codemode return cap described in the "Codemode output" section of `APPEND_SYSTEM.md`.
+- `extensions/codemode-output-hint.ts` names the saved full text where pi cut a long codemode return. The "Codemode output" section of `APPEND_SYSTEM.md` states pi's default cap, and `tests/codemode-output-hint.test.ts` fails when pi's differs.
 - `extensions/codemode-goal.ts` adds one reminder after a turn that sent a codemode script without its `// @goal:` line, once per session branch — see `docs/codemode-goal.md`.
 - `coralbricks` models (`models.json`) send `X-Coral-Pricing: cache-optimized` as a provider header and record that plan's prices, with a cache-write rate equal to input plus write because the gateway reports every uncached prompt token as `cache_write_tokens` — see `docs/coralbricks.md`.
 - `opendesign` (`models.json`) declares only `deepseek-v4.1-flash-1214` (not the older `deepseek-v4.1-flash` 1017 or the `-eco` variant) and records the gateway `context_budget`/`output_budget`, never a catalog `context_limit` - see `docs/opendesign.md`.

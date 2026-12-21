@@ -3,8 +3,7 @@ import { assert } from "vitest";
 import { describe, it } from "vitest";
 import {
 	collectSkillGuideEntries,
-	loadSkillGuideConfig,
-	parseSkillGuideConfig,
+	DEFAULT_SKILL_GUIDE_CONFIG,
 	registerSkillGuide,
 	renderSkillGuideLines,
 	shortenSkillSummary,
@@ -26,8 +25,6 @@ const config: SkillGuideConfig = {
 	title: "Skill index",
 	showOnStartup: true,
 	maxSummaryLength: 30,
-	hiddenSkills: [],
-	pinnedSkills: ["demo-exec"],
 	summaryOverrides: {
 		"code-review": "Review a diff vs its spec.",
 	},
@@ -77,7 +74,7 @@ interface HarnessState {
 function harness(
 	skillCommands: unknown[] = commands,
 	mode = "tui",
-	loadConfig: () => SkillGuideConfig = () => config,
+	guideConfig: SkillGuideConfig = config,
 ): { state: HarnessState; ctx: never; emit: (event: string, payload: unknown) => Promise<void> } {
 	const state: HarnessState = {
 		appended: [],
@@ -128,7 +125,7 @@ function harness(
 		},
 	} as never;
 
-	registerSkillGuide(pi as never, loadConfig);
+	registerSkillGuide(pi as never, guideConfig);
 
 	const emit = async (event: string, payload: unknown): Promise<void> => {
 		for (const handler of state.handlers.get(event) ?? []) {
@@ -147,37 +144,12 @@ const guideComponent = (state: HarnessState): { render: (width: number) => reado
 
 
 void describe("skill guide config", () => {
-	void it("applies defaults and accepts summary overrides", () => {
-		const parsed = parseSkillGuideConfig({
-			summaryOverrides: { "code-review": "Review a diff." },
-		});
-
-		assert.strictEqual(parsed.title, "Skills · when to use each");
-		assert.strictEqual(parsed.showOnStartup, true);
-		assert.strictEqual(parsed.maxSummaryLength, 30);
-		assert.strictEqual(parsed.summaryOverrides["code-review"], "Review a diff.");
-		assert.deepStrictEqual(parsed.hiddenSkills, []);
-		assert.deepStrictEqual(parsed.pinnedSkills, []);
-	});
-
 	void it("keeps every configured summary a short when clause", () => {
-		const configured = loadSkillGuideConfig();
-
-		assert.strictEqual(configured.maxSummaryLength, 30);
-		assert.deepStrictEqual(configured.hiddenSkills, []);
-		assert.deepStrictEqual(configured.pinnedSkills, []);
-		for (const [skill, summary] of Object.entries(configured.summaryOverrides)) {
-			assert.ok(summary.length <= 30, `${skill} summary is ${summary.length} characters`);
+		const { maxSummaryLength, summaryOverrides } = DEFAULT_SKILL_GUIDE_CONFIG;
+		for (const [skill, summary] of Object.entries(summaryOverrides)) {
+			assert.ok(summary.length <= maxSummaryLength, `${skill} summary is ${summary.length} characters`);
 			assert.notMatch(summary, /[.!?]$/, `${skill} summary should complete "use it when", not end a sentence`);
 		}
-	});
-
-	void it("rejects malformed display settings", () => {
-		assert.throws(() => parseSkillGuideConfig({ maxSummaryLength: 12 }), /at least 24/);
-		assert.throws(() => parseSkillGuideConfig({ summaryOverrides: [] }), /must be an object/);
-		assert.throws(() => parseSkillGuideConfig({ hiddenSkills: "demo-*" }), /hiddenSkills/);
-		assert.throws(() => parseSkillGuideConfig({ hiddenSkills: [""] }), /hiddenSkills/);
-		assert.throws(() => parseSkillGuideConfig({ pinnedSkills: ["", "x"] }), /pinnedSkills/);
 	});
 });
 
@@ -195,7 +167,7 @@ void describe("skill guide entries", () => {
 					sourceInfo: {},
 				},
 			] as never[],
-			loadSkillGuideConfig(),
+			DEFAULT_SKILL_GUIDE_CONFIG,
 		);
 
 		assert.deepStrictEqual(entries, [
@@ -216,33 +188,6 @@ void describe("skill guide entries", () => {
 		);
 		assert.strictEqual(entries[0]?.summary, "Review a diff vs its spec.");
 		assert.strictEqual(entries[1]?.summary, "Scan a codebase for…");
-	});
-
-	void it("hides glob-matched skills but keeps pinned demo-exec", () => {
-		const demoCommands = [
-			{ name: "skill:demo-exec", description: "Run a script.", source: "skill", sourceInfo: {} },
-			{ name: "skill:demo-guide", description: "Choose a workflow.", source: "skill", sourceInfo: {} },
-			{ name: "skill:demo-swarm", description: "Coordinate actors.", source: "skill", sourceInfo: {} },
-			{ name: "skill:code-review", description: "Review a diff.", source: "skill", sourceInfo: {} },
-		] as never[];
-		const hidden = { ...config, hiddenSkills: ["demo-*"] };
-
-		assert.deepStrictEqual(
-			collectSkillGuideEntries(demoCommands, hidden).map((entry) => entry.command),
-			["/skill:code-review", "/skill:demo-exec"],
-		);
-	});
-
-	void it("lets an empty pin list hide demo-exec too", () => {
-		const demoCommands = [
-			{ name: "skill:demo-exec", description: "Run a script.", source: "skill", sourceInfo: {} },
-		] as never[];
-		const hidden = { ...config, hiddenSkills: ["demo-*"], pinnedSkills: [] };
-
-		assert.deepStrictEqual(
-			collectSkillGuideEntries(demoCommands, hidden).map((entry) => entry.command),
-			[],
-		);
 	});
 
 	void it("shortens long descriptions without cutting the final word in half", () => {
@@ -349,7 +294,7 @@ void describe("skill guide extension", () => {
 	});
 
 	void it("inserts nothing when showOnStartup is off but still answers /guide", async () => {
-		const { state, ctx, emit } = harness(commands, "tui", () => ({ ...config, showOnStartup: false }));
+		const { state, ctx, emit } = harness(commands, "tui", { ...config, showOnStartup: false });
 
 		await emit("session_start", { reason: "startup" });
 		assert.deepStrictEqual(state.appended, []);
@@ -392,16 +337,5 @@ void describe("skill guide extension", () => {
 
 		const lines = component.render(100);
 		assert.ok(lines.some((line) => line.includes("code-review ")));
-	});
-
-	void it("reports a malformed config instead of inserting an entry", async () => {
-		const { state, emit } = harness(commands, "tui", () => {
-			throw new Error("maxSummaryLength must be an integer of at least 24");
-		});
-
-		await emit("session_start", { reason: "startup" });
-
-		assert.deepStrictEqual(state.appended, []);
-		assert.match(state.notifications[0] ?? "", /config error: maxSummaryLength/);
 	});
 });

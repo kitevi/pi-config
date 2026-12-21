@@ -23,10 +23,7 @@ import type {
 import { type Component, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 const ENTRY_TYPE = "guide";
-const DEFAULT_TITLE = "Skills · when to use each";
-const DEFAULT_MAX_SUMMARY_LENGTH = 30;
 const FOOTER = ["/skill:<name> runs one", "/guide shows this again"];
-const DEFAULT_PINNED_SKILLS: string[] = [];
 
 // Layout, in terminal columns.
 const MARGIN = 1; // each side, like pi's own status lines
@@ -35,14 +32,10 @@ const COLUMN_GAP = 2; // between a name and its when text
 const STACK_INDENT = 4; // when text below its name, when the columns do not fit
 
 // Single source of truth for the guide: edit values here, then /reload.
-// hiddenSkills supports exact skill names or "prefix*" globs. pinnedSkills
-// always stays visible even when matched by hiddenSkills (default: none).
-const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
-	title: DEFAULT_TITLE,
+export const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
+	title: "Skills · when to use each",
 	showOnStartup: true,
-	maxSummaryLength: DEFAULT_MAX_SUMMARY_LENGTH,
-	hiddenSkills: [],
-	pinnedSkills: [...DEFAULT_PINNED_SKILLS],
+	maxSummaryLength: 30,
 	// Each summary says when to reach for the skill: a lowercase clause that
 	// completes "use it when", with no final period. Skills without one show the
 	// first sentence of their own description.
@@ -63,8 +56,6 @@ export interface SkillGuideConfig {
 	showOnStartup: boolean;
 	maxSummaryLength: number;
 	summaryOverrides: Record<string, string>;
-	hiddenSkills: string[];
-	pinnedSkills: string[];
 }
 
 export interface SkillGuideEntry {
@@ -74,75 +65,6 @@ export interface SkillGuideEntry {
 }
 
 type SkillGuideTheme = Pick<Theme, "bold" | "fg">;
-type GuideContext = Pick<ExtensionContext, "hasUI" | "mode" | "ui">;
-type ConfigLoader = () => SkillGuideConfig;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function optionalBoolean(value: unknown, fallback: boolean, path: string): boolean {
-	if (value === undefined) return fallback;
-	if (typeof value !== "boolean") throw new Error(`${path} must be a boolean`);
-	return value;
-}
-
-function optionalString(value: unknown, fallback: string, path: string): string {
-	if (value === undefined) return fallback;
-	if (typeof value !== "string" || value.trim() === "") {
-		throw new Error(`${path} must be a non-empty string`);
-	}
-	return value.trim();
-}
-
-function optionalStringArray(value: unknown, fallback: string[], path: string): string[] {
-	if (value === undefined) return [...fallback];
-	if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string" && entry.trim() !== "")) {
-		throw new Error(`${path} must be an array of non-empty strings`);
-	}
-	return (value as string[]).map((entry) => entry.trim());
-}
-
-export function parseSkillGuideConfig(value: unknown): SkillGuideConfig {
-	if (!isRecord(value)) throw new Error("skill guide config must be an object");
-
-	const maxSummaryLength = value["maxSummaryLength"] ?? DEFAULT_MAX_SUMMARY_LENGTH;
-	if (!Number.isInteger(maxSummaryLength) || (maxSummaryLength as number) < 24) {
-		throw new Error("maxSummaryLength must be an integer of at least 24");
-	}
-
-	const summaryOverrides: Record<string, string> = {};
-	if (value["summaryOverrides"] !== undefined) {
-		if (!isRecord(value["summaryOverrides"])) {
-			throw new Error("summaryOverrides must be an object");
-		}
-
-		for (const [skill, summary] of Object.entries(value["summaryOverrides"])) {
-			if (typeof summary !== "string" || summary.trim() === "") {
-				throw new Error(`summaryOverrides.${skill} must be a non-empty string`);
-			}
-			summaryOverrides[skill] = summary.trim();
-		}
-	}
-
-	return {
-		title: optionalString(value["title"], DEFAULT_TITLE, "title"),
-		showOnStartup: optionalBoolean(value["showOnStartup"], true, "showOnStartup"),
-		maxSummaryLength: maxSummaryLength as number,
-		summaryOverrides,
-		hiddenSkills: optionalStringArray(value["hiddenSkills"], [], "hiddenSkills"),
-		pinnedSkills: optionalStringArray(value["pinnedSkills"], DEFAULT_PINNED_SKILLS, "pinnedSkills"),
-	};
-}
-
-export function loadSkillGuideConfig(): SkillGuideConfig {
-	return parseSkillGuideConfig({
-		...DEFAULT_SKILL_GUIDE_CONFIG,
-		hiddenSkills: [...DEFAULT_SKILL_GUIDE_CONFIG.hiddenSkills],
-		pinnedSkills: [...DEFAULT_SKILL_GUIDE_CONFIG.pinnedSkills],
-		summaryOverrides: { ...DEFAULT_SKILL_GUIDE_CONFIG.summaryOverrides },
-	});
-}
 
 export function shortenSkillSummary(description: string | undefined, maxLength: number): string {
 	const normalized = description?.replace(/\s+/g, " ").trim() || "No summary provided.";
@@ -163,26 +85,12 @@ function baseSkillName(commandName: string): string {
 	return withoutPrefix.replace(/:\d+$/, "");
 }
 
-function matchesSkillPattern(pattern: string, skill: string, commandName: string): boolean {
-	if (pattern.endsWith("*")) {
-		const prefix = pattern.slice(0, -1);
-		return skill.startsWith(prefix) || commandName.startsWith(prefix);
-	}
-	return skill === pattern || commandName === pattern;
-}
-
-export function isSkillHidden(skill: string, commandName: string, config: SkillGuideConfig): boolean {
-	if (config.pinnedSkills.some((pinned) => skill === pinned || commandName === pinned)) return false;
-	return config.hiddenSkills.some((pattern) => matchesSkillPattern(pattern, skill, commandName));
-}
-
 export function collectSkillGuideEntries(
 	commands: SlashCommandInfo[],
 	config: SkillGuideConfig,
 ): SkillGuideEntry[] {
 	return commands
 		.filter((command) => command.source === "skill")
-		.filter((command) => !isSkillHidden(baseSkillName(command.name), command.name, config))
 		.map((command): SkillGuideEntry => {
 			const skill = baseSkillName(command.name);
 			const invocationName = command.name.startsWith("skill:") ? command.name : `skill:${command.name}`;
@@ -287,42 +195,18 @@ function guideComponent(
 	};
 }
 
-export function registerSkillGuide(pi: ExtensionAPI, loadConfig: ConfigLoader = loadSkillGuideConfig): void {
-	let config: SkillGuideConfig | undefined;
-	let configError: string | undefined;
-	try {
-		config = loadConfig();
-	} catch (error) {
-		configError = error instanceof Error ? error.message : String(error);
-	}
-
-	const fail = (ctx: GuideContext): void => {
-		if (ctx.hasUI) ctx.ui.notify(`Skill guide config error: ${configError}`, "error");
-	};
-
+export function registerSkillGuide(pi: ExtensionAPI, config: SkillGuideConfig = DEFAULT_SKILL_GUIDE_CONFIG): void {
 	// TUI only: print, JSON, and RPC sessions get no entry for a guide they cannot show.
-	const insertGuide = (ctx: GuideContext): void => {
-		if (!config) {
-			fail(ctx);
-			return;
-		}
-		if (ctx.mode !== "tui") return;
-		pi.appendEntry(ENTRY_TYPE);
+	const insertGuide = (ctx: ExtensionContext): void => {
+		if (ctx.mode === "tui") pi.appendEntry(ENTRY_TYPE);
 	};
 
 	// One cache for the extension instance, so every guide entry shares what was last read.
 	const commands = commandCache(pi);
-	pi.registerEntryRenderer(ENTRY_TYPE, (_entry, _options, theme) =>
-		config ? guideComponent(commands, config, theme) : undefined,
-	);
+	pi.registerEntryRenderer(ENTRY_TYPE, (_entry, _options, theme) => guideComponent(commands, config, theme));
 
 	pi.on("session_start", (event, ctx) => {
-		if (event.reason !== "startup") return;
-		if (!config) {
-			fail(ctx);
-			return;
-		}
-		if (config.showOnStartup) insertGuide(ctx);
+		if (event.reason === "startup" && config.showOnStartup) insertGuide(ctx);
 	});
 
 	pi.registerCommand("guide", {

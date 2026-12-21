@@ -86,8 +86,9 @@ done after any change to this repo or on a fresh machine.
 register `browser` (`extensions/lightpanda.ts`) and `keenable`
 (`extensions/keenable.ts`) instead, which `mcp.json` must not declare. Codemode is the
 model-facing tool (`codemode.mode` is `only` in `settings.json`). Pi's
-tool-search extension stays disabled. `extensions/codemode-output-cap.ts`
-caps that codemode return at 30,000 characters, or at a script's larger `max_output_tokens`, with the full-text path and the omitted range in the omission hole. The `coralbricks` provider in
+tool-search extension stays disabled. Pi cuts a codemode return over 40,000 characters,
+or over a script's own `max_output_tokens`, and `extensions/codemode-output-hint.ts`
+names the saved full text in the gap. The `coralbricks` provider in
 `models.json` sends `X-Coral-Pricing: cache-optimized` on every CoralBricks request.
 - **API keys** for custom providers live outside this repo (Bitwarden). This repo
 manages *configuration*, not *credentials*.

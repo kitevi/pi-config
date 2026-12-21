@@ -43,15 +43,15 @@ Know what a call returns before you use it:
 # Codemode output
 
 Filter, summarize, or extract fields before `text()` or `return`. A codemode call
-prints at most 30,000 characters; multiple prints share the cap. Only when you need
+prints at most 40,000 characters; multiple prints share the cap. Only when you need
 the whole text, raise the cap for that call: start the script with
 `// @options: {"max_output_tokens": N}`, about 4 characters per token.
 
-When a capped return names a saved file, you already have the text before and after
-the gap. Get what you still need in one call; do not rerun the original command or
-page through the file:
-- Search the file and print only the lines or fields you need, or print the gap the
-  marker names, `slice(start, end)`, when you need all of it.
+A longer return keeps half the cap from its start and half from its end, and the gap
+names a file with the full text. Get what you still need in one call; do not rerun the
+original command or page through the file:
+- Search the file and print only the lines or fields you need, or print the whole gap,
+  `slice(20000, -20000)` under the default cap, when you need all of it.
 - Offsets are JavaScript string indices, so read the file with `node` through
   `tools.bash`. `tools.read` counts lines, not characters, and stops at 50 KiB.
 

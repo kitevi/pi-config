@@ -11,6 +11,7 @@
   "codemode": {
     "mode": "only"
   },
+  "shellCommandPrefix": "export GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true GIT_MERGE_AUTOEDIT=no",
   "npmCommand": [
     "npm",
     "--ignore-scripts=false",
@@ -48,6 +49,7 @@
   "quiet-spinner": {
     "preset": "still"
   },
+  "defaultThinkingLevel": "max",
   "hideThinkingBlock": true,
   "cacheWarming": "idle",
   "retry": {

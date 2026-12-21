@@ -7,8 +7,8 @@ const execFileAsync = promisify(execFile);
 const fixture = fileURLToPath(new URL("./fixtures/footer-veil-ui.mjs", import.meta.url));
 
 void describe("footer-veil bundled UI integration", () => {
-	void it.each(["veil-first", "provider-first"])("updates actual rendered widgets with %s startup", async (order) => {
-		const { stdout } = await execFileAsync(process.execPath, [fixture, order], { timeout: 20_000 });
-		assert.include(stdout, `PASS ${order}`);
+	void it("hides and shows the rendered footer's model name and statuses", async () => {
+		const { stdout } = await execFileAsync(process.execPath, [fixture], { timeout: 20_000 });
+		assert.include(stdout, "PASS");
 	}, 25_000);
 });

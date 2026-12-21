@@ -72,7 +72,7 @@ void describe("bootstrap extension links", () => {
 
 			await assert.rejects(lstat(staleLink), { code: "ENOENT" });
 			assert.equal(await readFile(runtimeConfig, "utf8"), '{"lastUsed":{}}\n');
-			assert.equal((await lstat(join(extensionsDir, "git-editor-guard.ts"))).isSymbolicLink(), true);
+			assert.equal((await lstat(join(extensionsDir, "meter.ts"))).isSymbolicLink(), true);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}

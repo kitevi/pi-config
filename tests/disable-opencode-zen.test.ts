@@ -1,17 +1,13 @@
 import { strict as assert } from "node:assert";
-import { describe, it } from "vitest";
+import { type AnyModel, InMemoryCredentialStore, InMemoryModelsStore, type ModelsStoreEntry } from "@earendil-works/pi-ai";
+import { getAllBuiltinModels, getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/all";
+import { ModelRuntime, type ProviderConfig } from "@earendil-works/pi-coding-agent";
+import { afterEach, describe, it, vi } from "vitest";
 import plugin, { isAllowedOpenCodeGoModel } from "../extensions/disable-opencode-zen.ts";
-
-interface ModelEntry {
-	id: string;
-	api?: string;
-	contextWindow?: number;
-	cost?: { input: number };
-}
 
 interface Registration {
 	name: string;
-	config: { models?: ModelEntry[] };
+	config: ProviderConfig;
 }
 
 function createMockPi() {
@@ -19,13 +15,23 @@ function createMockPi() {
 
 	return {
 		registrations,
-		registerProvider: (name: string, config: { models?: ModelEntry[] }) => {
+		registerProvider: (name: string, config: ProviderConfig) => {
 			registrations.push({ name, config });
 		},
 	};
 }
 
+function builtinGoModel(id: string): AnyModel {
+	const model = getAllBuiltinModels("opencode-go").find((entry) => entry.id === id);
+	assert.ok(model, id);
+	return model;
+}
+
 void describe("disable-opencode-zen", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
 	void it("replaces the built-in opencode provider's models with an empty list", () => {
 		const pi = createMockPi();
 		plugin(pi as never);
@@ -80,12 +86,67 @@ void describe("disable-opencode-zen", () => {
 		const pi = createMockPi();
 		plugin(pi as never);
 
-		const deepseek = (pi.registrations[1]?.config.models ?? []).find(
-			(model) => model.id === "deepseek-v4.1-flash",
-		);
-		assert.deepEqual(
-			{ api: deepseek?.api, contextWindow: deepseek?.contextWindow, inputCost: deepseek?.cost?.input },
-			{ api: "openai-completions", contextWindow: 1000000, inputCost: 0.15 },
-		);
+		const deepseek = pi.registrations[1]?.config.models?.find((model) => model.id === "deepseek-v4.1-flash");
+		assert.deepEqual(deepseek, builtinGoModel("deepseek-v4.1-flash"));
+	});
+
+	void describe("when pi has saved a Go catalog", () => {
+		// A catalog pi.dev published after this pi release: one free model joined, the other free ones left.
+		const joined = { ...builtinGoModel("iceman-contributor-free"), id: "just-released-free" };
+		const catalog = [builtinGoModel("deepseek-v4.1-flash"), joined, builtinGoModel("glm-5.3")];
+
+		void it("filters it while it is newer than the built-in catalog, and the built-in one otherwise", async () => {
+			const pi = createMockPi();
+			plugin(pi as never);
+			const config = pi.registrations[1]?.config;
+			const refresh = async (stored?: ModelsStoreEntry) => {
+				const models = await config?.refreshModels?.({
+					...(stored ? { stored } : {}),
+					allowNetwork: false,
+					signal: new AbortController().signal,
+					publish: async () => true,
+				});
+				return models?.map((model) => model.id);
+			};
+			const generatedAt = getBuiltinModelDataGeneratedAt();
+			assert.ok(generatedAt);
+			const builtin = config?.models?.map((model) => model.id);
+
+			assert.deepEqual(await refresh({ models: catalog, lastModified: generatedAt + 1 }), [
+				"deepseek-v4.1-flash",
+				"just-released-free",
+			]);
+			assert.deepEqual(await refresh({ models: catalog, lastModified: generatedAt }), builtin);
+			assert.deepEqual(await refresh({ models: [], lastModified: 0 }), builtin);
+			assert.deepEqual(await refresh(), builtin);
+		});
+
+		void it("offers a free model from pi's own refresh, at the endpoint pi gives it", async () => {
+			const requests: string[] = [];
+			vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+				requests.push(new URL(input instanceof Request ? input.url : input).pathname);
+				return Response.json(catalog, { headers: { "last-modified": new Date().toUTCString() } });
+			});
+			const credentials = new InMemoryCredentialStore();
+			await credentials.modify("opencode-go", async () => ({ type: "api_key", key: "test" }));
+			const runtime = await ModelRuntime.create({
+				credentials,
+				modelsPath: null,
+				modelsStore: new InMemoryModelsStore(),
+				refreshOnCreate: false,
+			});
+			plugin(runtime as never);
+
+			const providers = ["opencode-go"];
+			assert.deepEqual([...(await runtime.refresh({ allowNetwork: true, providers })).errors], []);
+			// The refresh that saves a catalog filters the one saved before it; the next refresh offers the new one.
+			await runtime.refresh({ allowNetwork: false, providers });
+			assert.deepEqual(runtime.getAllModels("opencode-go").map((model) => model.id), [
+				"deepseek-v4.1-flash",
+				"just-released-free",
+			]);
+			assert.equal(runtime.getModel("opencode-go", "just-released-free")?.baseUrl, joined.baseUrl);
+			assert.deepEqual(requests, ["/api/models/providers/opencode-go"]);
+		});
 	});
 });

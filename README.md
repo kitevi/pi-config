@@ -18,7 +18,7 @@ npm run setup
 `npm install` provides the dependencies used by the extensions and their tests. The reconciliation script itself still uses only Node.js built-ins.
 ## Footer veil
 
-`extensions/footer-veil.ts` starts each session with model information and provider usage veiled; `Ctrl+P` shows or hides them. Reloads and new, resumed, and forked sessions restore the veiled state.
+`extensions/footer-veil.ts` starts each session with the footer's model name and extension statuses hidden; `Ctrl+P` shows or hides them. Reloads and new, resumed, and forked sessions hide them again.
 
 ## Skill index
 
@@ -30,11 +30,19 @@ npm run setup
 
 ## Codemode
 
-`settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call, and `extensions/codemode-output-cap.ts` caps the return at 30,000 characters; the "Codemode output" section of `APPEND_SYSTEM.md` describes what the model sees when a return is longer.
+`settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call. Pi cuts a return over 40,000 characters in the middle and saves the full text to a temp file, which it names after the end. Models skipped that note, so `extensions/codemode-output-hint.ts` also names the file in the gap, with a hint to get the rest in one call; the "Codemode output" section of `APPEND_SYSTEM.md` tells the model the same.
 
 `extensions/codemode-render.ts` changes how collapsed codemode rows look, never what the model sees. A script that opens with the `// @options:` and `// @goal:` lines `APPEND_SYSTEM.md` asks for shows only those lines; nested calls show their main argument, such as `✓ read src/a.ts · offset=1 · limit=80`, instead of argument JSON; and a failed script's `Script error:` leads the output preview. Pi's own codemode renderer still draws the row, so timers, costs, and the `Ctrl+O` expanded view stay pi's. Collapsed rows no longer highlight the whole script, so they cost less to draw than pi's built-in rows.
 
 `extensions/codemode-goal.ts` adds one reminder to the session after a turn that sent a script without its `// @goal:` line, once per session branch. A model copies its own earlier scripts, so one that leaves the line out of its first script tends to leave it out for the whole session; in the measurements, every script after the reminder had the line. The spec and the measurements are in [`docs/codemode-goal.md`](docs/codemode-goal.md).
+
+## Thinking level
+
+`settings.json` sets `defaultThinkingLevel` to `max`, which pi lowers to the highest level the model supports. `--thinking` overrides it, and a resumed session keeps the level it was left at. In interactive sessions, `pi-model-sort` restores the level last used on each model, so a level you lower with `Shift+Tab` stays lowered for that model until you raise it again.
+
+## Git editor
+
+`settings.json` sets `shellCommandPrefix`, which pi runs before every `bash` call and `!` command. It exports `GIT_EDITOR=true`, `GIT_SEQUENCE_EDITOR=true`, and `GIT_MERGE_AUTOEDIT=no`, so git never opens an editor that would hang the call, even when a script runs git.
 
 ## Retry
 
@@ -110,15 +118,13 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `prompts/` — prompt templates that become `/` commands, such as `/context-revalidation`
 - `extensions/` — local pi extensions, symlinked into `~/.pi/agent/extensions/` one file each:
   - `skill-guide.ts` — `/guide`, the chat index of when to use each skill (config in `DEFAULT_SKILL_GUIDE_CONFIG`)
-  - `footer-veil.ts` — `Ctrl+P` veil for model info and provider usage
-  - `git-editor-guard.ts` — stops git from spawning an interactive editor inside agent `bash` calls
-  - `codemode-output-cap.ts` — caps the codemode return at 30,000 characters and spills the rest to a temp file
+  - `footer-veil.ts` — `Ctrl+P` veil for the footer's model name and extension statuses
+  - `codemode-output-hint.ts` — names the saved full text where pi cut a long codemode return ([Codemode](#codemode))
   - `codemode-render.ts` — collapsed codemode rows show the script's `// @options:` and `// @goal:` lines and short nested-call arguments ([Codemode](#codemode))
   - `codemode-goal.ts` — reminds the model once per session branch to open codemode scripts with `// @goal:` ([Codemode](#codemode))
-  - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and allowlists `opencode-go` to `deepseek-v4.1-flash` plus models with `free` in the id
+  - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and allowlists `opencode-go` to `deepseek-v4.1-flash` plus models with `free` in the id, following the Go catalog pi saves
   - `opencode-free.ts` — registers a separate `opencode-free` provider for OpenCode Zen's zero-cost models, impersonating the OpenCode CLI's free-tier fingerprint with `Bearer public` ([OpenCode Free](#opencode-free))
   - `openrouter-free-stealth.ts` — narrows the built-in `openrouter` provider to free and stealth models, following the OpenRouter catalog pi saves ([OpenRouter free and stealth](#openrouter-free-and-stealth))
-  - `max-reasoning.ts` — raises thinking to the model's highest level on select/start (`EXCLUDED_FAMILIES` opts out)
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
   - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
   - `keenable.ts` — registers the `keenable` MCP server, with `KEENABLE_API_KEY` when it is set, and notes keyless rate limits in the chat ([Keenable](#keenable))

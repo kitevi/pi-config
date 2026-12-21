@@ -11,12 +11,17 @@
  * model picked by accident can burn the whole subscription. Re-registering
  * `opencode-go` with a filtered catalog replaces its model list (definitions,
  * auth, and streaming stay the built-in provider's): only
- * `deepseek-v4.1-flash` and models whose id contains `free` are offered. Everything else is hidden, including the other paid tiers and
- * the non-chat classifiers. Change `isAllowedOpenCodeGoModel` to adjust the
- * allowlist.
+ * `deepseek-v4.1-flash` and models whose id contains `free` are offered.
+ * Everything else is hidden, including the other paid tiers and the non-chat
+ * classifiers. Change `isAllowedOpenCodeGoModel` to adjust the allowlist.
+ *
+ * Go's free models come and go between pi releases, so every model refresh
+ * filters the `opencode-go` catalog pi saved last from pi.dev. As in pi itself,
+ * that catalog counts only while it is newer than the one built into pi.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getAllBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+import type { AnyModel } from "@earendil-works/pi-ai";
+import { getAllBuiltinModels, getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/all";
+import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
 
 const ALLOWLISTED_MODEL_IDS: ReadonlySet<string> = new Set(["deepseek-v4.1-flash"]);
 const ALLOWLISTED_MODEL_NAME_PARTS = ["free"] as const;
@@ -29,10 +34,20 @@ export function isAllowedOpenCodeGoModel(id: string): boolean {
 	);
 }
 
+/** The allowed models of a catalog. They keep their `baseUrl`: Go's endpoints differ by API, with no provider default. */
+function allowedModels(catalog: readonly AnyModel[]): ProviderModelConfig[] {
+	return catalog.filter((model) => isAllowedOpenCodeGoModel(model.id));
+}
+
 export default function (pi: ExtensionAPI) {
 	pi.registerProvider("opencode", { models: [] });
 
-	const models = getAllBuiltinModels("opencode-go").filter((model) => isAllowedOpenCodeGoModel(model.id));
-
-	pi.registerProvider("opencode-go", { models });
+	const builtin = allowedModels(getAllBuiltinModels("opencode-go"));
+	pi.registerProvider("opencode-go", {
+		models: builtin,
+		async refreshModels({ stored }) {
+			const savedIsNewer = (stored?.lastModified ?? 0) > (getBuiltinModelDataGeneratedAt() ?? 0);
+			return stored && savedIsNewer ? allowedModels(stored.models) : builtin;
+		},
+	});
 }
