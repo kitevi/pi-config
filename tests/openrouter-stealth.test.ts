@@ -166,8 +166,7 @@ void describe("openrouter-stealth", () => {
 
 	void it("offers the stealth models of pi's own OpenRouter refresh, as pi defines them", async () => {
 		const paid = getAllBuiltinModels("openrouter").find((model) => model.type === "chat" && !isStealthModelId(model.id));
-		const router = getAllBuiltinModels("openrouter").find((model) => model.id === "openrouter/free");
-		assert.ok(paid && router);
+		assert.ok(paid);
 		// pi.dev lists the two models pi's built-in catalog lacks; the key may use them, the free router, and one paid model.
 		const requests: string[] = [];
 		vi.stubGlobal("fetch", async (input: string | URL | Request) => {
@@ -177,7 +176,7 @@ void describe("openrouter-stealth", () => {
 				return Response.json([GLM_FREE, SPACE_BUNNY], { headers: { "last-modified": new Date().toUTCString() } });
 			}
 			if (url === `${OPENROUTER}/models/user`) {
-				return Response.json({ data: [GLM_FREE, SPACE_BUNNY, router, paid].map(({ id }) => ({ id })) });
+				return Response.json({ data: [GLM_FREE.id, SPACE_BUNNY.id, "openrouter/free", paid.id].map((id) => ({ id })) });
 			}
 			return new Response("Not Found", { status: 404 });
 		});

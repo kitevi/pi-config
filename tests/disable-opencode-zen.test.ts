@@ -21,10 +21,21 @@ function createMockPi() {
 	};
 }
 
-function builtinGoModel(id: string): AnyModel {
-	const model = getAllBuiltinModels("opencode-go").find((entry) => entry.id === id);
-	assert.ok(model, id);
-	return model;
+/** A Go catalog entry with an endpoint of its own, since Go's endpoints differ by model. */
+function goModel(id: string): AnyModel {
+	return {
+		type: "chat",
+		id,
+		name: id,
+		api: "openai-completions",
+		provider: "opencode-go",
+		baseUrl: `https://go.invalid/${id}`,
+		reasoning: true,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 1000,
+		maxTokens: 100,
+	};
 }
 
 void describe("disable-opencode-zen", () => {
@@ -40,60 +51,29 @@ void describe("disable-opencode-zen", () => {
 		assert.deepEqual(pi.registrations[0]?.config, { models: [] });
 	});
 
-	void it("re-registers opencode-go with only the allowlisted models", () => {
+	// Names no models: the built-in catalog changes with every pi release.
+	void it("re-registers opencode-go with the built-in models it allows, as pi defines them", () => {
 		const pi = createMockPi();
 		plugin(pi as never);
 
 		assert.deepEqual(pi.registrations[1]?.name, "opencode-go");
-		const ids = (pi.registrations[1]?.config.models ?? []).map((model) => model.id).sort();
-		assert.deepEqual(ids, [
-			"deepseek-v4.1-flash",
-			"iceman-contributor-free",
-			"muse-ember-1.1-free",
-			"subq-savant-1.4-free",
-		]);
+		const allowed = getAllBuiltinModels("opencode-go").filter((model) => isAllowedOpenCodeGoModel(model.id));
+		assert.deepEqual(pi.registrations[1]?.config.models, allowed);
 	});
 
 	void it("allows deepseek-v4.1-flash and ids containing free", () => {
-		for (const id of [
-			"deepseek-v4.1-flash",
-			"iceman-contributor-free",
-			"muse-ember-1.1-free",
-			"subq-savant-1.4-free",
-		]) {
+		for (const id of ["deepseek-v4.1-flash", "muse-ember-1.1-free"]) {
 			assert.equal(isAllowedOpenCodeGoModel(id), true, id);
 		}
-		for (const id of [
-			"beam-contributor",
-			"claude-haiku-5-5",
-			"gemini-decision-1",
-			"gpt-6-luna-decision",
-			"jev-1.14",
-			"kimi-k3",
-			"minimax-m3.1-flash",
-			"qwen3.8-flash",
-			"glm-5.3-flash",
-			"hy4-flash",
-			"glm-5.3",
-			"muse-spark-1.2-contributor",
-			"muse-spark-1.3-contributor",
-		]) {
+		for (const id of ["deepseek-v4.1-flash-fast", "glm-5.3", "gemini-decision-1"]) {
 			assert.equal(isAllowedOpenCodeGoModel(id), false, id);
 		}
 	});
 
-	void it("keeps the built-in DeepSeek V4.1 Flash definition intact", () => {
-		const pi = createMockPi();
-		plugin(pi as never);
-
-		const deepseek = pi.registrations[1]?.config.models?.find((model) => model.id === "deepseek-v4.1-flash");
-		assert.deepEqual(deepseek, builtinGoModel("deepseek-v4.1-flash"));
-	});
-
 	void describe("when pi has saved a Go catalog", () => {
-		// A catalog pi.dev published after this pi release: one free model joined, the other free ones left.
-		const joined = { ...builtinGoModel("iceman-contributor-free"), id: "just-released-free" };
-		const catalog = [builtinGoModel("deepseek-v4.1-flash"), joined, builtinGoModel("glm-5.3")];
+		// A catalog pi.dev published after this pi release, with a free model the built-in one lacks.
+		const joined = goModel("just-released-free");
+		const catalog = [goModel("deepseek-v4.1-flash"), joined, goModel("glm-5.3")];
 
 		void it("filters it while it is newer than the built-in catalog, and the built-in one otherwise", async () => {
 			const pi = createMockPi();

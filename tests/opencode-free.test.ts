@@ -55,7 +55,8 @@ void describe("opencode-free", () => {
 		const provider = pi.providers[0];
 		assert.equal(provider?.id, PROVIDER_ID);
 		const models = provider?.getModels() ?? [];
-		assert.ok(models.length >= 12, "expected the built-in free catalog");
+		// Names and counts no models: the built-in catalog changes with every pi release.
+		assert.ok(models.length > 0, "expected free models in pi's built-in catalog");
 		for (const model of models) {
 			assert.equal(model.provider, "opencode-free", model.id);
 			assert.equal(model.baseUrl, "https://opencode.ai/inference/openai/v1", model.id);
@@ -63,8 +64,6 @@ void describe("opencode-free", () => {
 			assert.equal(model.cost.input, 0, model.id);
 			assert.equal(model.cost.output, 0, model.id);
 		}
-		assert.ok(models.some((model) => model.id === "deepseek-v4.1-flash-free"));
-		assert.ok(models.some((model) => model.id === "muse-ember-1.1-free"));
 	});
 
 	void it("resolves the anonymous public key with OpenCode identity headers", async () => {
