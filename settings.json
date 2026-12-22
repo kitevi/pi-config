@@ -18,7 +18,8 @@
     "--dangerously-allow-all-scripts"
   ],
   "skills": [
-    "git/github.com/janestreet/agent_skills/socratic-tutor"
+    "git/github.com/janestreet/agent_skills/socratic-tutor",
+    "-skills/buku"
   ],
   "packages": [
     "https://github.com/kitevi/piref",

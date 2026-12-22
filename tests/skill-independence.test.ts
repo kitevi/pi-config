@@ -25,7 +25,10 @@ const configuredSkillPaths = async (): Promise<string[]> => {
 		.filter((entry) => entry.isDirectory())
 		.map((entry) => join(repoRoot, "skills", entry.name, "SKILL.md"));
 	const settings = JSON.parse(await readFile(join(repoRoot, "settings.json"), "utf8")) as Settings;
-	const topLevelPaths = (settings.skills ?? []).map((skill) => join(agentDir, skill, "SKILL.md"));
+	// A `-path` entry keeps pi from loading a skill, so it names none to read.
+	const topLevelPaths = (settings.skills ?? [])
+		.filter((skill) => !skill.startsWith("-"))
+		.map((skill) => join(agentDir, skill, "SKILL.md"));
 	const packagePaths = (settings.packages ?? []).flatMap((pkg) => {
 		if (typeof pkg === "string") return [];
 		return (pkg.skills ?? []).map((skill) => join(gitCheckout(pkg.source), skill, "SKILL.md"));

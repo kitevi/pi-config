@@ -120,6 +120,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `extensions/` — local pi extensions, symlinked into `~/.pi/agent/extensions/` one file each:
   - `skill-guide.ts` — `/guide`, the chat index of when to use each skill (config in `DEFAULT_SKILL_GUIDE_CONFIG`)
   - `footer-veil.ts` — `Ctrl+P` veil for the footer's model name and extension statuses
+  - `buku.ts` — loads `skills/buku` only when the `buku` command is on `PATH`; `-skills/buku` in `settings.json` keeps pi from loading it on its own
   - `codemode-output-hint.ts` — names the saved full text where pi cut a long codemode return ([Codemode](#codemode))
   - `codemode-render.ts` — collapsed codemode rows show the script's `// @options:` and `// @goal:` lines and short nested-call arguments ([Codemode](#codemode))
   - `codemode-goal.ts` — reminds the model once per session branch to open codemode scripts with `// @goal:` ([Codemode](#codemode))
