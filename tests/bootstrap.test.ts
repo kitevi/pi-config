@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, lstat, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, lstat, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -17,15 +17,18 @@ function bootstrapEnv(home: string): NodeJS.ProcessEnv {
 		...process.env,
 		HOME: home,
 		USERPROFILE: home,
+		// Where a test puts a stand-in for a command.
+		PATH: [join(home, "bin"), process.env["PATH"]].join(delimiter),
 	};
 }
 
-async function runBootstrap(home: string): Promise<void> {
-	await execFileAsync(process.execPath, [bootstrapPath], {
+async function runBootstrap(home: string, script = bootstrapPath): Promise<string> {
+	const { stdout } = await execFileAsync(process.execPath, [script], {
 		cwd: repoRoot,
 		env: bootstrapEnv(home),
 		timeout: 30_000,
 	});
+	return stdout;
 }
 
 function appendSystemPath(home: string): string {
@@ -68,11 +71,106 @@ void describe("bootstrap extension links", () => {
 			await symlink(join(repoRoot, "extensions", "removed-extension.ts"), staleLink);
 			await writeFile(runtimeConfig, '{"lastUsed":{}}\n');
 
-			await runBootstrap(home);
+			assert.match(await runBootstrap(home), /^removed stale link .*removed-extension\.ts$/m);
 
 			await assert.rejects(lstat(staleLink), { code: "ENOENT" });
 			assert.equal(await readFile(runtimeConfig, "utf8"), '{"lastUsed":{}}\n');
 			assert.equal((await lstat(join(extensionsDir, "meter.ts"))).isSymbolicLink(), true);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
+});
+
+void describe("bootstrap removal of what the repository dropped", () => {
+	/** Installs settings that list `packages`, and a `pi` that records how it is called and then fails for npm packages. */
+	async function installPackages(home: string, packages: unknown[]): Promise<() => Promise<string[]>> {
+		const agentDir = join(home, ".pi", "agent");
+		await mkdir(agentDir, { recursive: true });
+		await writeFile(join(agentDir, "settings.json"), JSON.stringify({ packages }));
+		const pi = '#!/bin/sh\necho "$PI_CODING_AGENT_DIR $*" >> "$HOME/calls"\ncase "$2" in npm:*) exit 1 ;; esac\n';
+		await mkdir(join(home, "bin"));
+		await writeFile(join(home, "bin", "pi"), pi, { mode: 0o755 });
+		await writeFile(join(home, "calls"), "");
+		return async () => (await readFile(join(home, "calls"), "utf8")).split("\n").filter(Boolean);
+	}
+
+	void it("removes the paths the last run recorded, and nothing else", async () => {
+		const home = await mkdtemp(join(tmpdir(), "pi-config-dropped-"));
+		const agentDir = join(home, ".pi", "agent");
+		const record = join(agentDir, ".pi-config-installed.json");
+
+		try {
+			await runBootstrap(home);
+			const declared = JSON.parse(await readFile(record, "utf8")) as string[];
+			assert.deepEqual([...declared].sort(), ["APPEND_SYSTEM.md", "keybindings.json", "mcp.json", "models.json", "settings.json", "skills"]);
+
+			// As an older version that installed more would have left it. The user has since made `themes` their own.
+			await writeFile(record, JSON.stringify([...declared, "prompts", "package-config.json", "themes", "already-gone.json"]));
+			await symlink(join(repoRoot, "prompts"), join(agentDir, "prompts"));
+			await mkdir(join(agentDir, "themes"));
+			for (const name of ["package-config.json", "auth.json"]) await writeFile(join(agentDir, name), "{}\n");
+			const output = await runBootstrap(home);
+
+			assert.deepEqual(output.split("\n").filter((line) => line.startsWith("removed ")), [
+				`removed ${join(agentDir, "prompts")}`,
+				`removed ${join(agentDir, "package-config.json")}`,
+			]);
+			const left = await readdir(agentDir);
+			assert.deepEqual(left.filter((name) => ["prompts", "package-config.json", "themes", "auth.json"].includes(name)).sort(), ["auth.json", "themes"]);
+			assert.deepEqual(JSON.parse(await readFile(record, "utf8")), declared);
+			assert.doesNotMatch(await runBootstrap(home), /^removed /m);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
+
+	void it("never follows the record out of the pi directory", async () => {
+		const home = await mkdtemp(join(tmpdir(), "pi-config-record-"));
+		const agentDir = join(home, ".pi", "agent");
+
+		try {
+			await mkdir(agentDir, { recursive: true });
+			await writeFile(join(home, "notes.txt"), "keep");
+			await writeFile(join(agentDir, ".pi-config-installed.json"), JSON.stringify(["../../notes.txt"]));
+			await assert.rejects(runBootstrap(home), /Refusing unsafe path/);
+			assert.equal(await readFile(join(home, "notes.txt"), "utf8"), "keep");
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
+
+	void it("uninstalls only the packages settings.json dropped, and finishes when that fails", async () => {
+		const home = await mkdtemp(join(tmpdir(), "pi-config-packages-"));
+		const agentDir = join(home, ".pi", "agent");
+		const settings = JSON.parse(await readFile(join(repoRoot, "settings.json"), "utf8")) as { packages: unknown[] };
+
+		try {
+			const git = "https://example.invalid/dropped";
+			const calls = await installPackages(home, ["npm:dropped", { source: git, skills: [] }, ...settings.packages]);
+			const output = await runBootstrap(home);
+
+			assert.deepEqual(await calls(), [`${agentDir} remove npm:dropped`, `${agentDir} remove ${git}`]);
+			assert.match(output, /^could not remove package npm:dropped: /m);
+			assert.match(output, /^removed package https:\/\/example\.invalid\/dropped$/m);
+			assert.deepEqual(JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8")), settings);
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
+
+	void it("uninstalls nothing when the repository has lost settings.json", async () => {
+		const home = await mkdtemp(join(tmpdir(), "pi-config-lost-"));
+		const checkout = join(home, "checkout");
+
+		try {
+			await mkdir(checkout);
+			for (const name of ["bootstrap.mjs", "APPEND_SYSTEM.md"]) await copyFile(join(repoRoot, name), join(checkout, name));
+			const calls = await installPackages(home, ["npm:kept"]);
+			await runBootstrap(home, join(checkout, "bootstrap.mjs"));
+
+			assert.deepEqual(await calls(), []);
+			assert.equal(await readFile(join(home, ".pi", "agent", "settings.json.bak"), "utf8"), '{"packages":["npm:kept"]}');
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}

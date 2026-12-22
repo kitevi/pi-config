@@ -44,13 +44,21 @@ function load() {
 		checkout,
 	);
 	const ui = { notify: (message: string, type: string) => void log.push(`${type}: ${message}`) };
+	let reloaded = false;
 	const start = (reason: string, mode: string) => handlers.get("session_start")?.({ type: "session_start", reason }, { mode, ui });
 	const update = () =>
 		command?.("", {
-			ui,
+			// As in pi, where a context throws once a reload has replaced it.
+			get ui() {
+				if (reloaded) throw new Error("This extension ctx is stale");
+				return ui;
+			},
 			waitForIdle: async () => void log.push("idle"),
 			modelRegistry: { refresh: async () => void log.push("models") },
-			reload: async () => void log.push("reload"),
+			reload: async () => {
+				reloaded = true;
+				log.push("reload");
+			},
 		});
 	return { log, start, update };
 }
@@ -116,6 +124,14 @@ void describe("update-config", () => {
 		expect(await head()).toBe(latest);
 		expect(await readCheckout("installed.json")).toBe("new");
 		expect(await readCheckout("README.md")).toBe("being tested");
+	});
+
+	void it("lists what reconciliation removed once the reload has cleared the chat", async () => {
+		const lines = ["linked a", "removed b", "could not remove package c: d", "bootstrap complete"];
+		await push({ "bootstrap.mjs": `console.log(${JSON.stringify(lines.join("\n"))});\n` });
+		const pi = load();
+		await pi.update();
+		expect(pi.log.slice(-2)).toEqual(["reload", "info: No longer in pi-config:\nremoved b\ncould not remove package c: d"]);
 	});
 
 	void it("changes nothing and gives git's reason when local work is in the way", async () => {

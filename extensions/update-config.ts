@@ -1,10 +1,10 @@
 /**
  * /update-config: brings this checkout of pi-config to the latest commit on `origin/main`, reconciles `~/.pi/agent/`,
- * and reloads pi.
+ * reloads pi, and lists in the chat what reconciliation removed.
  *
  * When pi starts in the TUI, it also checks whether `origin/main` has a commit the checkout lacks and says so in the
- * chat. The check only reads, so a session can test local edits or an older commit undisturbed. The notice is a UI
- * notification: the model never sees it, and no session stores it, so a resumed one cannot repeat it after the update.
+ * chat. The check only reads, so a session can test local edits or an older commit undisturbed. Both notices are UI
+ * notifications: the model never sees them, and no session stores them, so a resumed one cannot repeat them.
  */
 import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -37,20 +37,26 @@ export function registerUpdateConfig(pi: ExtensionAPI, checkout: string): void {
 	pi.registerCommand("update-config", {
 		description: "Update pi-config to its latest commit and reload pi",
 		handler: async (_args, ctx) => {
-			ctx.ui.notify("Updating pi-config...", "info");
+			// Kept for after the reload, when `ctx` throws.
+			const { ui } = ctx;
+			ui.notify("Updating pi-config...", "info");
 			await ctx.waitForIdle();
+			let output: string;
 			try {
 				// Only a fast-forward, so git refuses instead of touching local work. Without --no-rebase, a
 				// `pull.rebase` setting makes it refuse any local edit, even to files the update leaves alone.
 				await run(checkout, "git", "pull", "--no-rebase", "--ff-only", "origin", "main");
-				await run(checkout, "node", "bootstrap.mjs");
+				output = await run(checkout, "node", "bootstrap.mjs");
 			} catch (error) {
-				ctx.ui.notify(`Could not update pi-config. ${error instanceof Error ? error.message : String(error)}`, "error");
+				ui.notify(`Could not update pi-config. ${error instanceof Error ? error.message : String(error)}`, "error");
 				return;
 			}
 			// A reload alone reads models.json too late for the model in use.
 			await ctx.modelRegistry.refresh({ allowNetwork: false });
 			await ctx.reload();
+			// Not sooner: the reload clears the chat.
+			const removals = output.split("\n").filter((line) => /^(removed|could not remove) /.test(line));
+			if (removals.length > 0) ui.notify(`No longer in pi-config:\n${removals.join("\n")}`, "info");
 		},
 	});
 }
