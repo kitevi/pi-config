@@ -72,16 +72,15 @@ repository file, so local preference changes do not survive; declare them in
 the repo instead. Pi's
 runtime-generated installation `deviceId` and changelog markers are preserved,
 not configured here.
-Overlays are written atomically, and a target whose source is missing from the
-repository is copied to `<target>.bak` before removal.
+Overlays are written atomically, and a target whose source left the repository is
+copied to `<target>.bak` before removal.
 - **Symlink** is used for static assets that pi only reads: `skills/` as a whole
 directory, and each file in `extensions/` individually.
 Pi writes runtime state into `extensions/`, so those files stay put.
 - **Managed copy** is used for `APPEND_SYSTEM.md`: reconciliation copies the
 repository-owned file as-is (no network fetch). Its web and documentation provider order applies to every model.
 - **Reconciliation** is idempotent — re-running it is safe and intended to be
-done after any change to this repo or on a fresh machine. It also removes what it
-installed earlier and the repo has since dropped, packages included.
+done after any change to this repo or on a fresh machine.
 - **MCP servers** are declared in `mcp.json`, installed into
 `~/.pi/agent/mcp.json`, and connected by Pi's built-in MCP. Local extensions
 register `browser` (`extensions/lightpanda.ts`) and `keenable`

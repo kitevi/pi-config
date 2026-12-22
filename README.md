@@ -105,14 +105,12 @@ In Java projects that map Hibernate entities with `.hbm.xml` files, the entity c
 
 4. **Symlinks** the repo's extension files into `~/.pi/agent/extensions/`, and removes any symlink there whose name no longer matches a file in `extensions/`, wherever it points. Regular files this repo does not declare — such as the model-order state `pi-model-sort` writes — are left in place.
 
-5. **Installs** JSON config files (full replacement, written atomically). If a source file that `bootstrap.mjs` names is missing from the repo, setup copies the target to `<target>.bak` and then removes it:
+5. **Installs** JSON config files (full replacement, written atomically). If a source file is later removed from the repo, re-running setup copies the target to `<target>.bak` and then removes it:
    - `settings.json` → `~/.pi/agent/settings.json`
    - `mcp.json` → `~/.pi/agent/mcp.json`
    - `models.json` → `~/.pi/agent/models.json`
 
-6. **Removes** what an earlier run installed and this repo has since dropped: the links and files in its record, `~/.pi/agent/.pi-config-installed.json`, that `bootstrap.mjs` no longer names, and the packages `settings.json` no longer lists, which it uninstalls with `pi remove`. That includes a package you added on this machine with `pi install`.
-
-Nothing else is removed. Files a package wrote, and leftovers from before setup kept that record, stay on disk; delete `~/.pi`, rerun setup, and reload Pi for a large configuration change (`AGENTS.md` rule 4).
+Paths this repository does not declare are never touched. Leftovers from removed packages, renamed configuration, or earlier bootstrap versions otherwise stay on disk after setup; `/update-config` removes [what this repo dropped](#re-run--update). Or delete `~/.pi`, rerun setup, and reload Pi for a large configuration change (`AGENTS.md` rule 4).
 
 ## Repo layout
 
@@ -151,7 +149,9 @@ Re-run `npm run setup` any time you change files in this repo or set up a new ma
 
 `bootstrap.mjs` resolves the repo from the script location, so it works even if you invoke it outside the repo root.
 
-To get the latest commit from inside pi, run `/update-config` (`extensions/update-config.ts`). It waits for a running response to finish, fast-forwards the checkout to `origin/main`, reconciles, and reloads pi. If setup removed anything, the chat then lists it, and the model never sees that list. If local edits or commits are in the way, git refuses, your files stay as they are, and the chat shows git's reason. Run it in other open pi sessions too: with nothing left to pull, it still reconciles and reloads.
+To get the latest commit from inside pi, run `/update-config` (`extensions/update-config.ts`). It waits for a running response to finish, fast-forwards the checkout to `origin/main`, reconciles, removes what this repo has dropped, and reloads pi. If local edits or commits are in the way, git refuses, your files stay as they are, and the chat shows git's reason. Run it in other open pi sessions too: with nothing left to pull, it still reconciles and reloads.
+
+What it removes comes from comparing `~/.pi/agent/` with this repo: installed packages that `settings.json` does not list, including any you added with `pi install`; dead links into this checkout; and JSON files that git shows were once at the root of this repo. The chat lists the removals, and the model never sees that list. Everything else stays, such as logins and sessions.
 
 Pi needs no restart afterwards, except to drop a tool that was removed from `defaultTools`, which its reload keeps active. Installed packages update separately, with `pi update --extensions`.
 
@@ -161,4 +161,4 @@ Nothing updates on its own, so you can test local changes undisturbed. When pi s
 
 All JSON config files (`settings.json`, `mcp.json`, and `models.json`) are **fully replaced** on every `npm run setup`. Any local pi settings not tracked in this repo will be overwritten.
 
-If a JSON source file that `bootstrap.mjs` names is missing from the repo, re-running setup backs the target up to `<target>.bak` and deletes it. `*.bak` files are gitignored.
+If a JSON source file is removed from the repo, re-running setup backs the target up to `<target>.bak` and deletes it. `*.bak` files are gitignored.
