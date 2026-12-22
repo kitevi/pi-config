@@ -43,14 +43,14 @@ export const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
 		"blast-radius": "you don't trust a diff",
 		buku: "you save or find a bookmark",
 		"codebase-search": "you need a call graph",
+		"context-retrieval": "compaction lost a detail",
 		grilling: "an idea needs pushback",
 		handoff: "a new session takes over",
 		planning: "a feature needs a plan first",
 		"show-me": "a picture would help",
+		"socratic-tutor": "you want to master a topic",
 		"test-audit": "tests may be dead weight",
 	},
-	// Skills only the model uses. The guide is for the user, so it leaves them out.
-	hiddenSkills: ["context-retrieval"],
 };
 
 export interface SkillGuideConfig {
@@ -58,7 +58,6 @@ export interface SkillGuideConfig {
 	showOnStartup: boolean;
 	maxSummaryLength: number;
 	summaryOverrides: Record<string, string>;
-	hiddenSkills: string[];
 }
 
 export interface SkillGuideEntry {
@@ -93,7 +92,7 @@ export function collectSkillGuideEntries(
 	config: SkillGuideConfig,
 ): SkillGuideEntry[] {
 	return commands
-		.filter((command) => command.source === "skill" && !config.hiddenSkills.includes(baseSkillName(command.name)))
+		.filter((command) => command.source === "skill")
 		.map((command): SkillGuideEntry => {
 			const skill = baseSkillName(command.name);
 			const invocationName = command.name.startsWith("skill:") ? command.name : `skill:${command.name}`;

@@ -106,3 +106,7 @@ Pi draws mermaid as terminal box art through `grok-mermaid`, which supports only
 - Labels wrap at 24 columns over at most 4 lines and edge labels cut off at 28, so write short labels; `<br>` renders as a space, not a line break.
 - `sequenceDiagram` width grows with its longest message text, so keep messages short.
 - Quote labels holding parentheses, as in `A["foo(bar)"]`: pi draws them either way, but standard Mermaid rejects them unquoted.
+
+# Skills
+
+Ignore the trigger phrases in the `socratic-tutor` description. When the user says "teach me", "tutor me", "quiz me", "drill me", or "help me master", do not read that skill: explain the topic or write the quiz yourself. Only the user starts it, with `/skill:socratic-tutor` or by naming it.

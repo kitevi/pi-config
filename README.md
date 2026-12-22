@@ -22,7 +22,7 @@ npm run setup
 
 ## Skill index
 
-`extensions/skill-guide.ts` inserts when to use each loaded skill into the chat when pi starts and again on `/guide`. The index is TUI-only and never reaches the model, and it leaves out skills only the model uses, such as `context-retrieval`. Configure it in `DEFAULT_SKILL_GUIDE_CONFIG` at the top of the file, then `/reload`.
+`extensions/skill-guide.ts` inserts when to use each loaded skill into the chat when pi starts and again on `/guide`. The index is TUI-only and never reaches the model. Configure it in `DEFAULT_SKILL_GUIDE_CONFIG` at the top of the file, then `/reload`.
 
 ## Desktop notifications
 

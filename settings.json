@@ -17,6 +17,9 @@
     "--ignore-scripts=false",
     "--dangerously-allow-all-scripts"
   ],
+  "skills": [
+    "git/github.com/janestreet/agent_skills/socratic-tutor"
+  ],
   "packages": [
     "https://github.com/kitevi/piref",
     "https://github.com/kitevi/pi-nudge",
@@ -41,6 +44,13 @@
       "skills": [
         "skills/planning"
       ],
+      "extensions": [],
+      "prompts": [],
+      "themes": []
+    },
+    {
+      "source": "https://github.com/janestreet/agent_skills",
+      "skills": [],
       "extensions": [],
       "prompts": [],
       "themes": []
