@@ -35,7 +35,7 @@ Guide and mold model behavior instead of blocking and fighting model RL and post
 | `settings.json` | overlay at `~/.pi/agent/settings.json` |
 | `APPEND_SYSTEM.md` | managed copy at `~/.pi/agent/APPEND_SYSTEM.md` |
 | `mcp.json`, `models.json` | overlay at `~/.pi/agent/` |
-| `extensions/*.ts`, `prompts/`, `skills/`, `keybindings.json` | symlinked into `~/.pi/agent/` |
+| `extensions/*.ts`, `skills/`, `keybindings.json` | symlinked into `~/.pi/agent/` |
 | `bootstrap.mjs` | the reconciler that performs setup |
 
 ## Behavior that affects how you work

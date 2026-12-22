@@ -74,8 +74,8 @@ runtime-generated installation `deviceId` and changelog markers are preserved,
 not configured here.
 Overlays are written atomically, and a target whose source left the repository is
 copied to `<target>.bak` before removal.
-- **Symlink** is used for static assets that pi only reads: `prompts/` and
-`skills/` as whole directories, and each file in `extensions/` individually.
+- **Symlink** is used for static assets that pi only reads: `skills/` as a whole
+directory, and each file in `extensions/` individually.
 Pi writes runtime state into `extensions/`, so those files stay put.
 - **Managed copy** is used for `APPEND_SYSTEM.md`: reconciliation copies the
 repository-owned file as-is (no network fetch). Its web and documentation provider order applies to every model.
@@ -95,10 +95,6 @@ manages *configuration*, not *credentials*.
 
 ## Flagged ambiguities
 
-- "Prompt" was historically used for both **Skill** definitions and the
-  `prompts/` directory. Resolved: **Skills** are behavioral task guidance
-  (markdown instructions), while `prompts/` holds prompt templates — Markdown
-  files that become `/` commands, such as `/context-revalidation`. The installed `~/.pi/agent/APPEND_SYSTEM.md` is a copy of the repository-owned file and serves as the de facto system prompt overlay.
 - "Bootstrap" is sometimes used casually for "first-time setup." Resolved:
   **Reconciliation** is the correct term — the script is idempotent and meant to
   be run repeatedly, not just once.

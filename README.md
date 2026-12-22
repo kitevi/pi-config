@@ -1,7 +1,7 @@
 # pi-config
 
 My personal pi agent config repo.
-It keeps prompts/extensions/skills plus repo-managed pi config files (settings, keybindings, etc.) in version control and bootstraps them into `~/.pi/agent`.
+It keeps extensions/skills plus repo-managed pi config files (settings, keybindings, etc.) in version control and bootstraps them into `~/.pi/agent`.
 
 ## Prerequisites
 
@@ -95,10 +95,9 @@ In Java projects that map Hibernate entities with `.hbm.xml` files, the entity c
 
 `npm run setup` runs `bootstrap.mjs`, which:
 
-1. **Clears** each repo-managed path under `~/.pi/agent/` (prompts, skills, keybindings.json) before re-creating it — stale symlinks and files are cleaned out first.
+1. **Clears** each repo-managed path under `~/.pi/agent/` (skills, keybindings.json) before re-creating it — stale symlinks and files are cleaned out first.
 
 2. **Symlinks** directories and files into `~/.pi/agent`:
-   - `prompts/`
    - `skills/`
    - `keybindings.json`
 
@@ -118,7 +117,6 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `bootstrap.mjs` — the reconciler
 - `AGENTS.md` — agent-facing rules for this repository, loaded automatically by pi sessions started in it
 - `APPEND_SYSTEM.md` — repository-owned system prompt overlay, copied into `~/.pi/agent/` by reconciliation
-- `prompts/` — prompt templates that become `/` commands, such as `/context-revalidation`
 - `extensions/` — local pi extensions, symlinked into `~/.pi/agent/extensions/` one file each:
   - `skill-guide.ts` — `/guide`, the chat index of when to use each skill (config in `DEFAULT_SKILL_GUIDE_CONFIG`)
   - `footer-veil.ts` — `Ctrl+P` veil for the footer's model name and extension statuses
