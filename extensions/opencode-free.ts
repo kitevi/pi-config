@@ -532,6 +532,8 @@ export function createOpenCodeFetch(fetchOptions: OpenCodeFetchOptions = {}): Fe
 						responseHeaders.delete("content-encoding");
 						responseHeaders.delete("content-length");
 					}
+					// A server may leave the response open after its last event; the socket and the timer would keep `pi -p` running.
+					stream.once("close", () => res.destroy());
 					responseSettled = true;
 					pendingReject = undefined;
 					resolveResponse(

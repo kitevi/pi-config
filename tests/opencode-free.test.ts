@@ -481,6 +481,30 @@ void describe("opencode-free", () => {
 		}
 	});
 
+	void it("closes the connection once the reader is done, also when the server leaves it open", async () => {
+		let closed: () => void = () => undefined;
+		const connectionClosed = new Promise<void>((resolveClosed) => (closed = resolveClosed));
+		const server = createHttpServer((_req, res) => {
+			res.on("close", closed);
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			res.write("data: [DONE]\n\n");
+		});
+		await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+		const address = server.address();
+		assert.ok(address && typeof address !== "string");
+		try {
+			const response = await createOpenCodeFetch({ env: {} })(`http://127.0.0.1:${address.port}`);
+			const reader = response.body?.getReader();
+			assert.ok(reader);
+			await reader.read();
+			await reader.cancel();
+			await connectionClosed;
+		} finally {
+			server.closeAllConnections();
+			await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+		}
+	});
+
 	void it("tunnels requests through HTTP_PROXY", async () => {
 		const seen: string[] = [];
 		const proxyServer = createHttpServer();
