@@ -117,6 +117,7 @@ void describe("codemode-render helpers", () => {
 		assert.equal(summarizeArgs(previewArgs({ pattern: "TODO", path: "src", glob: "*.ts" })), "TODO · path=src · glob=*.ts");
 		assert.equal(summarizeArgs(previewArgs({ command: "git status\n  --short", timeout: 60 })), "git status --short · timeout=60");
 		assert.equal(summarizeArgs(previewArgs({ path: "notes.md", content: "x".repeat(100) })), "notes.md");
+		assert.equal(summarizeArgs(previewArgs({ script: 'await page.goto("x");\nreturn 1;', timeout: 5 })), 'await page.goto("x"); return 1; · timeout=5');
 	});
 
 	void it("keeps the main argument when pi cut the arguments", () => {

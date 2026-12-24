@@ -82,9 +82,9 @@ repository-owned file as-is (no network fetch). Its web and documentation provid
 - **Reconciliation** is idempotent — re-running it is safe and intended to be
 done after any change to this repo or on a fresh machine.
 - **MCP servers** are declared in `mcp.json`, installed into
-`~/.pi/agent/mcp.json`, and connected by Pi's built-in MCP. Local extensions
-register `browser` (`extensions/lightpanda.ts`) and `keenable`
-(`extensions/keenable.ts`) instead, which `mcp.json` must not declare. Codemode is the
+`~/.pi/agent/mcp.json`, and connected by Pi's built-in MCP. A local extension
+registers `keenable` (`extensions/keenable.ts`) instead, which `mcp.json` must
+not declare. Codemode is the
 model-facing tool (`codemode.mode` is `only` in `settings.json`). Pi's
 tool-search extension stays disabled. Pi cuts a codemode return over 40,000 characters,
 or over a script's own `max_output_tokens`, and `extensions/codemode-output-hint.ts`

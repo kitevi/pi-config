@@ -66,7 +66,7 @@ When the model needs something that was left out, it asks `context_lookup`, wher
 
 ## Browser
 
-pi's browser is [Lightpanda](https://lightpanda.io), through Lightpanda's own MCP server, which `extensions/lightpanda.ts` registers as `browser` and keeps installed and current. Codemode scripts call its tools as `tools.mcp__browser__goto({ url })`, `tools.mcp__browser__markdown({})`, and so on; `api("mcp__browser")` lists them. The web section of `APPEND_SYSTEM.md` says when to use it instead of Keenable or Context7. The spec is [`docs/browser.md`](docs/browser.md).
+pi's browser is headless Chromium, driven by [Playwright](https://playwright.dev) scripts the model writes. `extensions/browser.ts` adds the tool `browser`: codemode scripts call `tools.browser({ script })`, and each call runs in its own process with its own Chromium, which closes with the script, with Esc, and with pi, even when pi is killed. At most two run at once across all pi sessions, and the others wait. `pi update --all` or `pi update --extensions` updates Playwright like any other package. Chromium follows by itself: a browser call that finds its build missing, as the first one does, downloads it (138 MB) into `~/.cache/pi-playwright` and deletes the old one. The web section of `APPEND_SYSTEM.md` says when to use it instead of Keenable or Context7. The spec, with what is stored where and the test that led to this setup, is [`docs/browser.md`](docs/browser.md).
 
 ## Keenable
 
@@ -129,10 +129,11 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `opencode-free.ts` — registers a separate `opencode-free` provider for OpenCode Zen's zero-cost models, impersonating the OpenCode CLI's free-tier fingerprint with `Bearer public` ([OpenCode Free](#opencode-free))
   - `openrouter-stealth.ts` — narrows the built-in `openrouter` provider to stealth models, following the OpenRouter catalog pi saves ([OpenRouter stealth](#openrouter-stealth))
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
-  - `lightpanda.ts` — keeps Lightpanda current and registers the `browser` MCP server ([Browser](#browser))
+  - `browser.ts` — the `browser` tool, Playwright scripts in headless Chromium ([Browser](#browser))
   - `keenable.ts` — registers the `keenable` MCP server, with `KEENABLE_API_KEY` when it is set, and notes keyless rate limits in the chat ([Keenable](#keenable))
   - `hbm-companion.ts` — names an entity's companion `.hbm.xml` after a turn that read its Java class ([HBM companion](#hbm-companion))
   - `update-config.ts` — `/update-config`, and the startup notice that this checkout is out of date ([Re-run / update](#re-run--update))
+- `lib/` — code that extensions run from this checkout: `browser-runner.cjs`, the process behind each `browser` call
 - `skills/` — pi skills; `codebase-search/` holds the graph-search skill and its `scripts/cbm` wrapper
 - `settings.json` — pi settings and the installed package list; also the repo's record of every setting
 - `keybindings.json` — unbinds the built-in commands on `Ctrl+P` so `footer-veil` can own it

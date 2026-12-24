@@ -27,11 +27,11 @@ const HEAD_LINES = 3;
 /** Pi's collapsed result lists only the last 8 nested calls. */
 const COLLAPSED_CALLS = 8;
 /** The first of these that is a non-empty string names the call. */
-const MAIN_ARGS = ["command", "pattern", "query", "url", "path", "file_path", "name"];
+const MAIN_ARGS = ["command", "pattern", "query", "url", "path", "file_path", "name", "script"];
 /** Other string arguments show as `key=value` only when this short. */
 const SHORT_STRING = 24;
 /** Pi cuts nested-call arguments at 200 characters with "...", which leaves invalid JSON. */
-const CUT_MAIN_ARG = /^\{"(?:command|pattern|query|url|path|file_path|name)":"((?:[^"\\]|\\.)*)/;
+const CUT_MAIN_ARG = /^\{"(?:command|pattern|query|url|path|file_path|name|script)":"((?:[^"\\]|\\.)*)/;
 const SCRIPT_HEADER = /^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/;
 const SCRIPT_ERROR = "Script error:\n";
 

@@ -30,6 +30,7 @@
     "npm:@zeroclover/pi-retry",
     "npm:pi-model-sort",
     "npm:pi-invisible-continue",
+    "npm:playwright-core",
     {
       "source": "https://github.com/mattpocock/skills",
       "skills": [
