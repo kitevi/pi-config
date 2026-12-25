@@ -6,8 +6,9 @@ gateway ("AMR", backed by Vela) at `https://amr-link.open-design.ai/v1`.
 `$OPENDESIGN_API_KEY`, and `bootstrap.mjs` installs that file wholesale into
 `~/.pi/agent/models.json`.
 
-Every fact below was checked against the live endpoint on 2026-12-15. Re-check
-before trusting a number: the gateway is the only authority on its own limits.
+Provider routes were checked on 2026-12-15; the Kimi K3.2 Flash facts below
+were re-probed against the live endpoint on 2026-12-25. Re-check before trusting
+a number: the gateway is the only authority on its own limits.
 
 ## Discover before you write
 
@@ -31,79 +32,78 @@ curl -s https://amr-link.open-design.ai/v1/models \
 
 ## The trap: `context_limit` is not the window to record
 
-`deepseek-v4.1-flash-1214` reports `context_limit: 1048000` but
-`context_budget: 232000`. The limit is what the model can theoretically hold;
-the budget is what this workspace may actually send. Pi sizes its context meter
-and compaction from `contextWindow`, so recording 1048000 lets a single run
-grow to roughly 1.03M before pi's own threshold compacts — four times past the
-point where the gateway starts rejecting. Record the budget. The older bare
-`deepseek-v4.1-flash` (1017) still reports 328000 and its own 128000 output
-budget; do not carry those numbers over to 1214.
-
-The same applies to output: `output_budget: 32000` is the real cap for 1214,
-not the model's nominal maximum or the old checkpoint's 128000.
+`kimi-k3.2-flash` reports `context_limit: 1048000` and
+`max_completion_tokens: 32000`, but its metadata reports
+`context_budget: 232000` and `output_budget: 32000`. The limit is what the
+model can theoretically hold; the budget is what this workspace may actually
+send. Pi sizes its context meter and compaction from `contextWindow`, so
+recording 1048000 lets a single run grow to roughly 1.03M before pi's own
+threshold compacts — four times past the point where the gateway starts
+rejecting. Record the budget. The same applies to output: `output_budget` is
+the real cap for this workspace, not the model's nominal maximum.
 
 ## Reasoning
 
-`deepseek-v4.1-flash-1214` reasons by default (re-probed 2026-12-15). The gateway accepts every level —
-`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` — both as
-`reasoning_effort` and in the `reasoning: {effort}` body pi sends for this
-format (all HTTP 200, with `none` producing no `reasoning_tokens`; an unknown
-effort returns 400). `thinkingLevelMap` therefore maps each level to itself. A
-`null` entry, or a missing `xhigh` or `max` entry, makes pi clamp that level
-to the nearest supported one instead.
+`kimi-k3.2-flash` supports reasoning (`supports_reasoning: true`); its catalog
+metadata lists default `reasoning_effort: "high"`. Re-probed on 2026-12-25, the
+gateway accepts every pi level — `none`, `minimal`, `low`, `medium`, `high`,
+`xhigh`, and `max` — both as `reasoning_effort` and in the
+`reasoning: {effort}` body pi sends for this format (all HTTP 200; `none`
+produced no reasoning tokens, while every other level produced
+`reasoning_tokens`). An unknown effort returns 400, and raw `off` returns 400,
+so `thinkingLevelMap` maps pi's `off` to `none` and every other level to
+itself. A `null` entry, or a missing `xhigh` or `max` entry, makes pi clamp
+that level to the nearest supported one instead.
 
-Stream deltas carry `reasoning` and `reasoning_details`, and usage reports
-`completion_tokens_details.reasoning_tokens` — the OpenRouter shape. Hence:
+Stream deltas carry `reasoning`, `reasoning_content`, and `reasoning_details`,
+and usage reports `completion_tokens_details.reasoning_tokens` — the OpenRouter
+shape. Hence:
 
 ```json
 "compat": { "thinkingFormat": "openrouter" }
 ```
 
 Two flags from pi's OpenRouter catalog entry are **not** needed here, and were
-probed to confirm it: an assistant message replayed without reasoning still
-returns 200 (so not `requiresReasoningContentOnAssistantMessages`), and a
-`developer` message returns 200 (so not `supportsDeveloperRole: false`). Since
-pi 1.6.0 that flag would change nothing here anyway: pi sends a reasoning
-model's system prompt as `developer` only to OpenAI and as `system` to every
-other host, this gateway included. Do not add compat flags without that kind of
-probe.
+probed on 2026-12-25 to confirm it: an assistant message replayed without
+reasoning still returns 200 (so not
+`requiresReasoningContentOnAssistantMessages`), and a `developer` message
+returns 200 (so not `supportsDeveloperRole: false`). Since pi 1.6.0 that flag
+would change nothing here anyway: pi sends a reasoning model's system prompt as
+`developer` only to OpenAI and as `system` to every other host, this gateway
+included. Do not add compat flags without that kind of probe.
 
 ## Only this model is declared
 
-`models.json` declares only `deepseek-v4.1-flash-1214` for this gateway. The
-gateway still lists the older `deepseek-v4.1-flash` (1017, budgets 328000/128000,
-`default: true`) and `deepseek-v4.1-flash-eco`; neither is declared, because the
-regular 1214 checkpoint is the one to use here. The other enabled gateway models
-(Haiku, MiniMax, GLM, and the rest of the catalog) stay out for the same reason:
-one DeepSeek on this gateway is enough, and the same checkpoint is reachable
-through the other providers.
+`models.json` declares only `kimi-k3.2-flash` for this gateway. The gateway
+also lists `kimi-k3.2-flash-eco`, the older `kimi-k3`, `kimi-k3.1-pro`,
+`kimi-k2.7-code`, and the rest of its enabled models; none is declared here.
+The eco variant is a lower-priority tier, not the standard model, and the same
+Kimi id is available elsewhere without keeping a second entry on this provider.
+
 ## Do not copy catalog numbers
 
-Pi ships OpenRouter catalog entries for the DeepSeek V4.1 Flash family
-declaring `contextWindow: 1048576` and their own `maxTokens`. Those are
-OpenRouter's, not this gateway's, and both are wrong here. What does transfer:
+Do not copy a context window or max-token number from an upstream catalog:
+this gateway's `context_length`, `context_limit`, and
+`max_completion_tokens` are not workspace budgets. Record `context_budget`
+and `output_budget` instead. What transfers from the OpenRouter shape:
 `thinkingFormat: "openrouter"`, the modality list, and `reasoning: true`.
 
-`cost` has no source. The gateway returns tier labels (`metadata.cost: "low"`,
-`"medium"`), not per-token rates, so leaving `cost` out makes pi show no price
-rather than a fabricated one.
+`cost` has no source. The gateway returns tier labels (`metadata.cost: "low"`),
+not per-token rates, so leaving `cost` out makes pi show no price rather than a
+fabricated one.
 
 ## Naming
 
-The gateway now serves an explicit checkpoint id, `deepseek-v4.1-flash-1214`,
-which is what its announcement tells users to call; the bare
-`deepseek-v4.1-flash` stays as the older 1017 default. The vendor markets
-"DeepSeek-V4.1-Flash-1214", so `name` reads "DeepSeek V4.1 Flash 1214" and
-`id` is `deepseek-v4.1-flash-1214`. The provider id is `opendesign` — no hyphen,
-no space — and the key variable is `OPENDESIGN_API_KEY`, matching how the
-console labels them.
+The gateway serves the id `kimi-k3.2-flash`, and OpenDesign labels it "Kimi
+K3.2 Flash", so `name` reads "Kimi K3.2 Flash" and `id` is
+`kimi-k3.2-flash`. The provider id is `opendesign` — no hyphen, no space — and
+the key variable is `OPENDESIGN_API_KEY`, matching how the console labels them.
 
 ## Verify
 
 ```sh
 pi --list-models opendesign                      # registered, limits applied
-pi --provider opendesign --model deepseek-v4.1-flash-1214 "Reply with exactly: OK"
+pi --provider opendesign --model kimi-k3.2-flash "Reply with exactly: OK"
 ```
 
 ## When the provider is missing from `/model`

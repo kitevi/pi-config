@@ -197,13 +197,13 @@ void describe("bootstrap model config", () => {
 			assert.equal(provider?.api, "openai-completions");
 			assert.match(provider?.apiKey ?? "", /^\$\{OPENDESIGN_API_KEY\}$/);
 			const models = provider?.models ?? [];
-			const deepseek = models.find((model) => model.id === "deepseek-v4.1-flash-1214");
+			const kimi = models.find((model) => model.id === "kimi-k3.2-flash");
 
-			assert.equal(deepseek?.contextWindow, 232000);
-			assert.equal(deepseek?.maxTokens, 32000);
+			assert.equal(kimi?.contextWindow, 232000);
+			assert.equal(kimi?.maxTokens, 32000);
 
-			// Only DeepSeek V4.1 Flash 1214 stays; the 1017, eco, and every other gateway model stay out.
-			assert.deepEqual(models.map((model) => model.id), ["deepseek-v4.1-flash-1214"]);
+			// Only Kimi K3.2 Flash stays; the eco variant and every other gateway model stay out.
+			assert.deepEqual(models.map((model) => model.id), ["kimi-k3.2-flash"]);
 		} finally {
 			await rm(home, { recursive: true, force: true });
 		}

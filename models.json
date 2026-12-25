@@ -7,8 +7,8 @@
       "apiKey": "${OPENDESIGN_API_KEY}",
       "models": [
         {
-          "id": "deepseek-v4.1-flash-1214",
-          "name": "DeepSeek V4.1 Flash 1214",
+          "id": "kimi-k3.2-flash",
+          "name": "Kimi K3.2 Flash",
           "reasoning": true,
           "thinkingLevelMap": {
             "off": "none",
