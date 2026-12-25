@@ -1,93 +1,81 @@
-# Browser (`extensions/browser.ts`)
+# Browser (Playwright MCP)
 
-pi's browser is headless Chromium, driven by [Playwright](https://playwright.dev) scripts that the model writes. `extensions/browser.ts` registers the tool `browser`: each call runs one script in a process and a browser of its own, returns what the script prints, and leaves nothing running. This page is the spec and the record of the test behind it; the web section of `APPEND_SYSTEM.md` tells the model when to use the browser.
+pi's browser is headless Chromium, driven by [Playwright](https://playwright.dev) scripts that the model writes. [Playwright MCP](https://github.com/microsoft/playwright-mcp), Microsoft's own MCP server, runs them: this repo only configures it and has no browser code. This page is the spec and the record of the tests behind it; the web section of `APPEND_SYSTEM.md` tells the model when and how to use the browser.
 
-Facts below were checked on 2026-12-24 with pi 1.11.0, Playwright 1.66.1, and its Chromium 161.0.8219.4 (build 1260) on Arch Linux x64. Playwright also supports macOS and Windows, but this extension was not tested there.
+Facts below were checked on 2026-12-25 with pi 1.11.0, `@playwright/mcp` 0.0.88, and its Chromium 160.0.8195.19 (build 1259) on Arch Linux x64. Playwright MCP also supports macOS and Windows, but this setup was not tested there.
 
 ## Files
 
 | Path | Role |
 |---|---|
-| `extensions/browser.ts` | Registers `browser` and starts one runner per call |
-| `lib/browser-runner.cjs` | The process behind a call: waits for its turn, starts Chromium, runs the script, and says what it printed or why it failed |
-| `tests/browser.test.ts` | Tests with a stand-in for Playwright, and cleanup tests with real Chromium, which are skipped where no browser call has downloaded it yet |
+| `settings.json` | Has pi install the package `npm:@playwright/mcp` |
+| `mcp.json` | Starts it as the MCP server `browser` |
+| `playwright-mcp.json` | Its settings, installed next to `mcp.json` in `~/.pi/agent/` |
 
 ## What the model gets
 
-- `tools.browser({ script, timeout })` in codemode scripts. `script` is the body of an async function in which `page`, `context`, `browser`, `devices`, and `require` are ready, so the model writes plain Playwright code. The answer is what the script prints and what it returns.
-- `timeout` is in seconds, 60 by default and 600 at most. The time starts when Chromium is open, so neither a download nor the wait for a free browser counts. A single action, such as a click, may take 10 seconds, and loading a page 30.
-- When a script fails, the answer has what it printed so far, the error, the line of the script, the page's URL, and the first 4,000 characters of the page's accessibility tree. The model can then correct the script without looking at the page again.
-- Every call starts with an empty browser, without cookies or sign-ins. A script can save a sign-in with `context.storageState({ path })`, and a later one opens it with `browser.newContext({ storageState: path })`.
-- `require` loads Node's modules and the packages of the project pi runs in. `playwright` and `@playwright/test` give pi's own Playwright, without the test runner.
+- `tools.mcp__browser__browser_run_code_unsafe({ code })` in codemode scripts. `code` is one function, `async (page) => { … }`, and the answer is what it returns. `console.log` prints nothing there, and Node's modules are not available.
+- The browser stays open between scripts. The next one goes on with the same page, still signed in, so the model can look at a page, decide, and act.
+- 24 more tools, listed by `api("browser")`. Scripts replace most of them. `browser_handle_dialog` is needed for dialogs such as `confirm()`, which Playwright MCP catches before a script can.
+- "Unsafe" in the tool's name means that a script has the user's rights, as `bash` does.
+
+## Settings in `playwright-mcp.json`
+
+| Setting | Why |
+|---|---|
+| `browserName` without a `channel` | The small headless build of Chromium. The full one, which `--browser chromium` starts, takes 165 MB more memory with a page open and 130 MB more on disk |
+| `isolated` | Cookies and sign-ins exist only in memory, and each pi session has its own |
+| `chromiumSandbox` | On Linux, Playwright MCP turns Chromium's own sandbox off. Where a system does not allow the sandbox, as in some containers, Chromium starts only once this line is removed |
+| `timeouts.idle` | Chromium closes after ten minutes without a call instead of an hour |
+| `snapshot.mode`, `codegen` | Keep the page's tree and a copy of the script out of every answer |
+| `allowUnrestrictedFileAccess` | Lets a script open `file://` pages |
+| `outputDir`, `outputMaxSize` | Console logs and downloads go to `~/.cache/pi-browser` instead of the project, and the oldest are deleted above 100 MB |
+
+`timeout` in `mcp.json` ends the wait for a script after five minutes. The longest script in the tests took 32 seconds.
 
 ## Install and updates
 
-- pi installs `playwright-core` like every package in `settings.json`. Only the user updates it, with `pi update --all` or `pi update --extensions`; pi's notice at start names the packages that have a newer version. The extension never looks for updates.
-- Every Playwright release belongs to one Chromium build. `playwright-core` knows which, but does not contain it. When a browser call finds that build missing, the runner has Playwright's installer download it (138 MB) and delete the old one. That happens at the first call, and at the first call after an update that brings a new build.
-- When Esc or a killed pi ends such a call, the download goes on, and the next call uses it. When the terminal closes, the download stops, and the next call starts it again.
-- Chromium has a folder of its own because Playwright's installer deletes the builds it takes for unused. In `~/.cache/ms-playwright`, those could belong to the user's own projects.
+- pi installs the package when it next starts. Only the user updates it, with `pi update --all` or `pi update --extensions`; nothing here looks for updates.
+- Every release belongs to one Chromium build, which it does not contain. The first browser call, and the first after an update with a new build, answers that the browser is not installed. The model then runs the command from `APPEND_SYSTEM.md`, which downloads 131 MB and deletes the old build.
+- Chromium lives in Playwright's usual folder, `~/.cache/ms-playwright` on Linux, which projects with Playwright share. Playwright's installer deletes a build there once no installed Playwright needs it.
 - `npm run setup` downloads nothing.
 
-## On disk
+## What runs, and when it ends
 
-| Path | What | How long |
-|---|---|---|
-| `~/.pi/agent/npm/node_modules/playwright-core` | Playwright, 14 MB | Until it leaves `settings.json` and `/update-config` uninstalls it |
-| `~/.cache/pi-playwright` | Chromium, and the FFmpeg it records videos with, 297 MB | Until a new build replaces it. It can be deleted at any time; the next browser call downloads it again |
-| `playwright_chromiumdev_profile-*` and `playwright-artifacts-*` in the temp folder | Chromium's profile and downloads | Until the script ends. A script that had to be killed leaves about 150 KB, and a call that had to download Chromium leaves four empty folders |
-| `playwright-download-*` in the temp folder | The download of Chromium | Until it is unpacked. One that stopped because the terminal closed stays |
-| Wherever a script saves something, such as `/tmp/shot.png` | Screenshots, PDFs, downloaded files | Until somebody deletes it |
+- Each pi session starts one server, which takes 85 to 100 MB until pi ends, also when no browser is used, and no CPU while it waits. With a small page open, the server and Chromium take about 320 MB, and four sessions with a page each 750 MB. Nothing limits how many browsers are open across sessions.
+- When pi quits, is killed, or loses its terminal, the server and Chromium are gone within a second.
+- Esc stops pi, but a script that has started runs on to its end in the page.
+- A script stuck in an endless loop blocks the browser. `/mcp reconnect browser` stops any script, closes Chromium, and starts afresh.
+- After ten idle minutes Chromium closes. The next script then starts signed out on an empty page, as it does after a reconnect or `/reload`.
+- A click on something that is not there waits 30 seconds, Playwright's default. The example in `APPEND_SYSTEM.md` lowers it to ten.
 
-With an empty home folder, browser calls wrote nothing else into it.
+### Why it does not start on first use
 
-## Nothing outlives a script
+pi has no setting for that. An extension that registers the server when a script first names the browser was tried on 2026-12-25. It works and saves the memory in sessions without a browser, but it takes about 50 lines of code and two workarounds for how pi works inside:
 
-There is no daemon, no lock file, and no list of open browsers. Every link in this table is one that the operating system cuts when a process dies:
-
-| What ends | What follows |
-|---|---|
-| The script, with or without an error | The runner exits and takes Chromium with it |
-| The script's time | The runner says so and exits. A script stuck in an endless loop is killed five seconds later |
-| The user presses Esc | pi stops the runner, by force after two seconds if the script is stuck in an endless loop |
-| pi quits, crashes, or is killed, or its terminal closes | The runner sees its stdin end and exits. A second thread checks every second that pi is there, for a script stuck in an endless loop |
-| The runner crashes or is killed | Chromium sees its debugging pipe close and quits |
-
-- After each of these, Chromium was gone within 60 ms. Only a script stuck in an endless loop takes longer, as the table says: after Esc, it was 2.1 seconds.
-- At most two browsers are open at once, across all pi sessions. A runner holds port 27311 or 27312 on 127.0.0.1 while it lives, and the port is free again however the runner ends. A third runner waits for up to a minute and then goes ahead, because one browser too many is better than none.
-- A script takes about 280 MB of memory while it runs, 110 MB of it for the runner. Nothing runs between scripts. Opening and closing Chromium takes 0.3 seconds, and 0.45 seconds of CPU time.
-- Chromium runs in its own sandbox. Where the system does not allow that, it runs without, which is Playwright's default.
-
-## Why Playwright scripts
-
-Until 2026-12-24, pi's browser was [Lightpanda](https://lightpanda.io), through its MCP server. This test compared it with five ways to drive Chromium. DeepSeek Flash V4.1, at thinking `max`, worked on 14 tasks on local test pages: finding data, filling in forms, uploading a file, using a data grid, a calendar, and a text editor, and correcting pages by their look. Each setup had 60 runs, spread evenly over `opencode-go`, `opendesign`, `deeprelay`, and `deploy`:
-
-| Setup | Passed | Median turns | Input tokens | Total time | When pi is killed |
-|---|---|---|---|---|---|
-| Lightpanda | 58 | 14 | 27.1M | 138 min | Nothing is left |
-| Playwright MCP | 60 | 10 | 9.1M | 61 min | Nothing is left |
-| Chrome DevTools MCP | 59 | 12 | 11.6M | 62 min | Nothing is left |
-| `playwright-cli` | 59 | 10 | 11.6M | 66 min | Chromium stays open |
-| Playwright scripts the model runs with `bash` | 57 | 7 | 6.8M | 57 min | They run on for more than a minute |
-| This tool | 60 | 7 | 7.1M | 57 min | Nothing is left |
-
-- Five more tasks needed two signed-in users, a failing API, a PDF, a download, and a visitor's language and place. Lightpanda, Playwright MCP, and this tool passed all 20 runs each, in a median of 12, 8, and 4 turns.
-- Lightpanda draws no images, colors, or fonts. In all 20 of its runs that depended on a page's look, DeepSeek searched for Chrome or built a workaround. In 6 runs it installed Playwright and Chromium itself.
-- With six pi sessions at once, memory peaked at 46 MB for Lightpanda, 438 MB for this tool with two browsers, and 1,561 MB for Playwright MCP with six.
-- `agent-browser` 0.45.1 was only tried without a model. Its daemon and Chrome stay open for an hour by default, and none of its commands closes a Chrome whose daemon was killed.
-- The tasks were written for this test and most ran once per provider, so one or two failed runs more or less mean little. The tool in the test was an earlier, longer version, which also showed the page when a script printed nothing.
+- pi's system prompt lists the tool groups that scripts can reach. The started browser adds a line, so with the next message the provider reads the whole conversation again uncached: 9,657 tokens instead of 233 in a test on `deploy`. A placeholder tool has to keep that list the same from the start.
+- A script waits only for servers that pi knows to be starting when the script begins, so the extension has to hold the script back for a moment.
 
 ## Limits
 
 - There is no window, so the user cannot take over a page that needs a person, such as a sign-in with 2FA or a CAPTCHA. The model is told to say so.
-- Some sites refuse headless Chromium: Brave Search, X profiles, npm, and Reddit did. Of 38 public pages, Keenable alone read 30, and 34 with Chromium for the ones it could not read. With Lightpanda it was also 34.
-- A bare Linux server may lack libraries that Chromium needs. On Debian and Ubuntu, `npx playwright-core install-deps chromium` installs them. Not tested.
-- In a container without an init process, ended Chromium processes may stay in the process list; `docker run --init` adds one. Not tested.
+- Some sites refuse headless Chromium: Brave Search, X profiles, npm, and Reddit did. Of 38 public pages, Keenable alone read 30, and 34 with Chromium for the ones it could not read.
+- A bare Linux server may lack libraries that Chromium needs. On Debian and Ubuntu, `npx playwright install-deps chromium` installs them. Not tested.
 
-## Verification
+## Tests
 
-`npm test` covers the download of a missing Chromium, the time limit, the answers, and the limit of two browsers. With real Chromium, it covers the cleanup after a script, after Esc, and after the runner or pi is killed, for Esc and pi also with an endless loop. Checked by hand on 2026-12-24:
+DeepSeek Flash V4.1, at thinking `max`, worked on 19 tasks on local test pages: finding data, filling in forms, uploading a file, using a data grid, a calendar, and a text editor, correcting pages by their look, a failing API, a download, a PDF, and two signed-in users. On 2026-12-25, each setup ran them once on `deploy` and once on `opendesign`:
 
-- In interactive pi with DeepSeek Flash V4.1, a browser call read a local page. Esc closed Chromium within 56 ms, and pi stayed open. Closing the terminal during a script closed Chromium within 55 ms and ended pi within 156 ms.
-- With `pi -p`, DeepSeek placed an order in a local shop, and found, corrected, and checked a bug on a local page.
-- After `pi update npm:playwright-core` from 1.65.2 to 1.66.1, build 1260 replaced build 1255.
-- Chromium came from a local server at 12 MB/s: a script with a limit of 3 seconds got its answer after 14. After Esc and after `kill -9` of pi, the download finished and the next call used it. After the terminal closed, the next call downloaded it again.
+| Setup | Passed | Median turns | Input tokens | Total time |
+|---|---|---|---|---|
+| Playwright MCP, as configured here | 38 of 38 | 8 | 3.7M | 26 min |
+| Playwright MCP with the full Chromium | 38 | 7 | 3.5M | 26 min |
+| An own runner of 248 lines that keeps the page open | 37 | 7 | 3.4M | 21 min |
+| [`pi-agent-browser-native`](https://www.npmjs.com/package/pi-agent-browser-native) with `agent-browser` | 37 | 10 | 7.5M | 25 min |
+| [`bladebro`](https://github.com/dondai44423/bladebro) | 37 | 11 | 8.6M | 36 min |
+
+- One failed run means little: a repeat of the same task differs as much. Turns, tokens, and what stays running differ clearly.
+- After pi was killed, `agent-browser` left 17 Chrome processes, 15 of them still there after two minutes. `bladebro` left none then, but 20 when its own process was killed. It needs an installed Chrome and took 570 MB with a small page open.
+- On a real web application, DeepSeek explored the site, took screenshots, and wrote a PDF guide in 6.5 minutes with Playwright MCP, 11 with the own runner, and 11.5 with a new browser for every script, in one run each.
+- Until 2026-12-24, pi's browser was [Lightpanda](https://lightpanda.io). It passed 58 of 60 runs in a median of 14 turns, against 60 and 10 for Playwright MCP with all its tools. It draws no images, colors, or fonts, so DeepSeek looked for Chrome or built a workaround whenever a page's look mattered.
+- On an empty machine, `npm run setup` and one question to pi were enough: pi installed the packages, DeepSeek the browser, and the answer came after 36 seconds. After an update from 0.0.86, build 1259 replaced build 1255 at the next browser call.

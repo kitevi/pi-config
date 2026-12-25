@@ -39,6 +39,11 @@ const OVERLAYS = [
     target: join(PI_DIR, "mcp.json"),
     label: "MCP config",
   },
+  {
+    source: join(REPO_DIR, "playwright-mcp.json"),
+    target: join(PI_DIR, "playwright-mcp.json"),
+    label: "browser config",
+  },
 ];
 
 // A malformed preserved value is skipped, so reconciliation replaces it.

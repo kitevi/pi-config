@@ -9,6 +9,16 @@
         "resolve-library-id": "codemode",
         "query-docs": "codemode"
       }
+    },
+    "browser": {
+      "description": "Headless Chromium through Playwright; the page stays open between calls.",
+      "command": "node",
+      "args": [
+        "~/.pi/agent/npm/node_modules/@playwright/mcp/cli.js",
+        "--config",
+        "~/.pi/agent/playwright-mcp.json"
+      ],
+      "timeout": 300
     }
   }
 }

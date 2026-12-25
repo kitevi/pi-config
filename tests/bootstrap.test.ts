@@ -153,9 +153,12 @@ void describe("bootstrap MCP config", () => {
 			await runBootstrap(home);
 
 			const installed = JSON.parse(await readFile(join(agentDir, "mcp.json"), "utf8")) as {
-				mcpServers?: { context7?: { url?: string } };
+				mcpServers?: { context7?: { url?: string }; browser?: { args?: string[] } };
 			};
 			assert.equal(installed.mcpServers?.context7?.url, "https://mcp.context7.com/mcp");
+			// Playwright MCP does not start without the settings file that its last argument names.
+			const browserSettings = installed.mcpServers?.browser?.args?.at(-1) ?? "";
+			assert.ok(JSON.parse(await readFile(browserSettings.replace("~", home), "utf8")));
 			assert.equal(await readFile(mcporterPath, "utf8"), "{\"kept\":true}\n");
 		} finally {
 			await rm(home, { recursive: true, force: true });

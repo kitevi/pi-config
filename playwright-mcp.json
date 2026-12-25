@@ -1,0 +1,20 @@
+{
+  "browser": {
+    "browserName": "chromium",
+    "isolated": true,
+    "launchOptions": {
+      "headless": true,
+      "chromiumSandbox": true
+    }
+  },
+  "timeouts": {
+    "idle": 600000
+  },
+  "snapshot": {
+    "mode": "none"
+  },
+  "codegen": "none",
+  "allowUnrestrictedFileAccess": true,
+  "outputDir": "../../.cache/pi-browser",
+  "outputMaxSize": 100000000
+}

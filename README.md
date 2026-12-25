@@ -66,7 +66,7 @@ When the model needs something that was left out, it asks `context_lookup`, wher
 
 ## Browser
 
-pi's browser is headless Chromium, driven by [Playwright](https://playwright.dev) scripts the model writes. `extensions/browser.ts` adds the tool `browser`: codemode scripts call `tools.browser({ script })`, and each call runs in its own process with its own Chromium, which closes with the script, with Esc, and with pi, even when pi is killed. At most two run at once across all pi sessions, and the others wait. `pi update --all` or `pi update --extensions` updates Playwright like any other package. Chromium follows by itself: a browser call that finds its build missing, as the first one does, downloads it (138 MB) into `~/.cache/pi-playwright` and deletes the old one. The web section of `APPEND_SYSTEM.md` says when to use it instead of Keenable or Context7. The spec, with what is stored where and the test that led to this setup, is [`docs/browser.md`](docs/browser.md).
+pi's browser is headless Chromium, driven by [Playwright](https://playwright.dev) scripts the model writes and run by Microsoft's [Playwright MCP](https://github.com/microsoft/playwright-mcp). This repo only configures it: `settings.json` lists the package, `mcp.json` starts it as the server `browser`, and `playwright-mcp.json` holds its settings. The page stays open between scripts, still signed in, and closes after ten idle minutes and with pi, even when pi is killed. `pi update --all` or `pi update --extensions` updates it like any other package. When the matching Chromium is missing, as at the first browser call, the model downloads it (131 MB), and the old one is deleted. Esc does not stop a script that has started; `/mcp reconnect browser` does. The web section of `APPEND_SYSTEM.md` says when to use it instead of Keenable or Context7. The spec, with the settings, the limits, and the tests that led to this setup, is [`docs/browser.md`](docs/browser.md).
 
 ## Keenable
 
@@ -109,6 +109,7 @@ In Java projects that map Hibernate entities with `.hbm.xml` files, the entity c
    - `settings.json` → `~/.pi/agent/settings.json`
    - `mcp.json` → `~/.pi/agent/mcp.json`
    - `models.json` → `~/.pi/agent/models.json`
+   - `playwright-mcp.json` → `~/.pi/agent/playwright-mcp.json`
 
 Paths this repository does not declare are never touched. Leftovers from removed packages, renamed configuration, or earlier bootstrap versions otherwise stay on disk after setup; `/update-config` removes [what this repo dropped](#re-run--update). Or delete `~/.pi`, rerun setup, and reload Pi for a large configuration change (`AGENTS.md` rule 4).
 
@@ -129,15 +130,14 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `opencode-free.ts` — registers a separate `opencode-free` provider for OpenCode Zen's zero-cost models, impersonating the OpenCode CLI's free-tier fingerprint with `Bearer public` ([OpenCode Free](#opencode-free))
   - `openrouter-stealth.ts` — narrows the built-in `openrouter` provider to stealth models, following the OpenRouter catalog pi saves ([OpenRouter stealth](#openrouter-stealth))
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
-  - `browser.ts` — the `browser` tool, Playwright scripts in headless Chromium ([Browser](#browser))
   - `keenable.ts` — registers the `keenable` MCP server, with `KEENABLE_API_KEY` when it is set, and notes keyless rate limits in the chat ([Keenable](#keenable))
   - `hbm-companion.ts` — names an entity's companion `.hbm.xml` after a turn that read its Java class ([HBM companion](#hbm-companion))
   - `update-config.ts` — `/update-config`, and the startup notice that this checkout is out of date ([Re-run / update](#re-run--update))
-- `lib/` — code that extensions run from this checkout: `browser-runner.cjs`, the process behind each `browser` call
 - `skills/` — pi skills; `codebase-search/` holds the graph-search skill and its `scripts/cbm` wrapper
 - `settings.json` — pi settings and the installed package list; also the repo's record of every setting
 - `keybindings.json` — unbinds the built-in commands on `Ctrl+P` so `footer-veil` can own it
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
+- `playwright-mcp.json` — settings of the `browser` server ([Browser](#browser))
 - `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
 - `docs/` — specs: the four provider runbooks above, [`opencode-free`](docs/opencode-free.md), [`openrouter-stealth`](docs/openrouter-stealth.md), [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md), [`compact-by-window`](docs/compact-by-window.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
