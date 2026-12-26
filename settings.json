@@ -24,7 +24,6 @@
   ],
   "packages": [
     "https://github.com/kitevi/piref",
-    "https://github.com/kitevi/pi-nudge",
     "npm:@foliox/transparent-compact-pi",
     "npm:@monotykamary/pi-tps",
     "npm:pi-quiet-spinner",

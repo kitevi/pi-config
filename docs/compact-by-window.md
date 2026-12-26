@@ -34,7 +34,7 @@ Facts about pi below were checked against pi 1.10.0 on Linux on 2026-12-21.
 ## Finished task
 
 - A task is finished when the last response of the run stopped normally (`agent_end`). After an abort the user is about to redirect the task, and after an error pi-retry continues it, so both keep the limit of a running task.
-- pi checks the context right after `agent_end` and before `agent_settled`. The compaction therefore ends before pi reports that it is idle: pi-nudge notifies after it, and pi queues a prompt typed meanwhile.
+- pi checks the context right after `agent_end` and before `agent_settled`. The compaction therefore ends before pi reports that it is idle, and pi queues a prompt typed meanwhile.
 - The lower limit also holds for pi's check before the next task's first request. That check only finds something new after a switch to a model with a smaller window, and then pi compacts before that model is sent the whole context.
 
 ## Why it wraps `SettingsManager`

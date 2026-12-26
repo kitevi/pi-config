@@ -24,10 +24,6 @@ npm run setup
 
 `extensions/skill-guide.ts` inserts when to use each loaded skill into the chat when pi starts and again on `/guide`. The index is TUI-only and never reaches the model. Configure it in `DEFAULT_SKILL_GUIDE_CONFIG` at the top of the file, then `/reload`.
 
-## Desktop notifications
-
-`git:github.com/kitevi/pi-nudge` sends a native desktop notification when pi settles while its terminal is unfocused. Transient settles are debounced by 10 s, and unknown focus is treated as focused, so headless sessions stay silent.
-
 ## Codemode
 
 `settings.json` sets `codemode.mode` to `only`, so the model reaches every tool, MCP server included, through codemode scripts. `mcp.json` exposes only the tools scripts call. Pi cuts a return over 40,000 characters in the middle and saves the full text to a temp file, which it names after the end. Models skipped that note, so `extensions/codemode-output-hint.ts` also names the file in the gap, with a hint to get the rest in one call; the "Codemode output" section of `APPEND_SYSTEM.md` tells the model the same.
