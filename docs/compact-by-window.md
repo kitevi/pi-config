@@ -73,4 +73,4 @@ With the extension on, the same runs compared `@foliox/transparent-compact-pi` 0
 | 1M | pi-vcc | 24 of 49 | 20 of 39 | 9 of 24 | 124 of 382 | 18 of 36 | $0.30 |
 
 - transparent-compact keeps no list of the files a session wrote. The note it adds after a compaction tells the model to run `git status` instead.
-- It caps its summary at 25% of the window. On 32k that held all 29 of the user's rules, but only 1 of 19 decisions and 35 of 191 script goals.
+- It capped its summary at 25% of the window. On 32k that held all 29 of the user's rules, but only 1 of 19 decisions and 35 of 191 script goals. 0.16.3 lowered the cap to 20% for windows up to 128k, so less fits there now.
