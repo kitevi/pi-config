@@ -15,7 +15,7 @@ import { describe, it } from "vitest";
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 void describe("Pi runtime compatibility", () => {
-	void it("loads local extensions with native MCP and codemode, and leaves tool search off", async () => {
+	void it("loads local extensions with native MCP and one codemode, and leaves tool search off", async () => {
 		const home = await mkdtemp(join(tmpdir(), "pi-config-runtime-"));
 
 		try {
@@ -41,9 +41,11 @@ void describe("Pi runtime compatibility", () => {
 			await loader.reload();
 			const loaded = loader.getExtensions();
 			assert.deepEqual(loaded.errors, []);
+			// This package registers codemode in place of the built-in one. With neither, the model gets every tool directly.
+			const codemode = settings.packages.includes("npm:pi-codemode-guard") ? [] : ["builtin:codemode"];
 			assert.deepEqual(
 				loaded.extensions.map((extension) => extension.path).sort(),
-				[...extensionPaths, "builtin:codemode", "builtin:mcp"].sort(),
+				[...extensionPaths, ...codemode, "builtin:mcp"].sort(),
 			);
 		} finally {
 			await rm(home, { recursive: true, force: true });
