@@ -171,7 +171,7 @@
           },
           "input": ["text", "image"],
           "contextWindow": 1048576,
-          "maxTokens": 393216,
+          "maxTokens": 65536,
           "cost": {
             "input": 0.3,
             "output": 1.2,

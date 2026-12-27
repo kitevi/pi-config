@@ -17,7 +17,8 @@ The catalog lists the model with four marketplace providers. A request that a
 Pass pays for runs on none of them: the response says `x-tm-provider:
 routerplus`, a deployment of RouterPlus's own that the catalog does not list. So
 the catalog's limits and prices do not describe it, and the numbers in
-`models.json` were measured instead.
+`models.json` were measured instead, except `maxTokens`, which is a chosen cap
+(see [Limits](#limits)).
 
 The Pass covers only this model, which is why it is the only one declared: any
 other bills prepaid credit. So does a key that has a routing policy or is set to
@@ -47,10 +48,20 @@ amount billed, 0 on a Pass.
   returned 200, and a 1,048,577-token prompt returned `400
   context_length_exceeded`. The gateway bounds the prompt alone: 108,025 prompt
   tokens with `max_completion_tokens: 943718` returned 200.
-- `maxTokens` is `393216`, the checkpoint's own output limit and the one the
-  gateway sets when a request names none. The gateway would accept 943,718, but
-  it reserves the whole output limit at the Pass's rate while a request runs:
-  $0.47 at 393,216, and $1.13 at 943,718.
+- `maxTokens` is `65536`, a cap chosen to cut off a reasoning loop, not a
+  measured limit. On 2026-12-27 a test audit of this whole repository at thinking
+  level `max` repeated the same 2,200 tokens of reasoning 169 times. It stopped
+  only at the `maxTokens` of that time, 393,216, after 22 minutes. At 65,536 such
+  a loop ends in under 4 minutes. The largest of 3,200 finished responses in local
+  sessions, from all providers, had 23,543 output tokens.
+- The cap also cuts off a longer response that is not a loop, because reasoning
+  counts as output. pi then shows "Response was truncated before completion." and
+  stops. If that happens to real work, raise `maxTokens`: the model card
+  recommends at least 256K, and the gateway sets 393,216, the checkpoint's own
+  limit, when a request names none.
+- The gateway reserves the whole output limit at the Pass's rate while a request
+  runs: $0.08 at 65,536, $0.47 at 393,216, and $1.13 at 943,718, the most it
+  accepts.
 
 An uncached prompt of 1.04M tokens took 17 s to answer, close to the 20 s that
 RouterPlus's docs give a provider to start.

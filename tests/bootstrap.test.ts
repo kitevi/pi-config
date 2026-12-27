@@ -316,7 +316,7 @@ void describe("bootstrap model config", () => {
 			assert.deepEqual(provider?.models?.map((model) => model.id), ["deepseek/deepseek-v4.1-flash-1214"]);
 			const deepseek = provider?.models?.[0];
 			assert.equal(deepseek?.contextWindow, 1048576);
-			assert.equal(deepseek?.maxTokens, 393216);
+			assert.equal(deepseek?.maxTokens, 65536);
 			// The rates the Pass takes from its monthly allowance, not a price anyone is billed.
 			assert.deepEqual(deepseek?.cost, { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 });
 		} finally {
