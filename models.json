@@ -150,6 +150,36 @@
           }
         }
       ]
+    },
+    "routerplus": {
+      "baseUrl": "https://api.routerplus.com/v1",
+      "api": "openai-completions",
+      "apiKey": "${ROUTERPLUS_API_KEY}",
+      "models": [
+        {
+          "id": "deepseek/deepseek-v4.1-flash-1214",
+          "name": "DeepSeek V4.1 Flash 1214",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": "none",
+            "minimal": null,
+            "low": "low",
+            "medium": null,
+            "high": "high",
+            "xhigh": null,
+            "max": "max"
+          },
+          "input": ["text", "image"],
+          "contextWindow": 1048576,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.3,
+            "output": 1.2,
+            "cacheRead": 0.006,
+            "cacheWrite": 0
+          }
+        }
+      ]
     }
   }
 }

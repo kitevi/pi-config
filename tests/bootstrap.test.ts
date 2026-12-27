@@ -283,6 +283,46 @@ void describe("bootstrap model config", () => {
 			await rm(home, { recursive: true, force: true });
 		}
 	});
+
+	void it("installs models.json declaring the routerplus provider", async () => {
+		const home = await mkdtemp(join(tmpdir(), "pi-config-models-"));
+
+		try {
+			await runBootstrap(home);
+
+			const installed = JSON.parse(await readFile(join(home, ".pi", "agent", "models.json"), "utf8")) as {
+				providers?: Record<
+					string,
+					{
+						baseUrl?: string;
+						api?: string;
+						apiKey?: string;
+						models?: {
+							id?: string;
+							contextWindow?: number;
+							maxTokens?: number;
+							cost?: Record<string, number>;
+						}[];
+					}
+				>;
+			};
+			const provider = installed.providers?.["routerplus"];
+
+			assert.equal(provider?.baseUrl, "https://api.routerplus.com/v1");
+			assert.equal(provider?.api, "openai-completions");
+			assert.match(provider?.apiKey ?? "", /^\$\{ROUTERPLUS_API_KEY\}$/);
+
+			// The Pass covers only this model; any other would bill prepaid credit.
+			assert.deepEqual(provider?.models?.map((model) => model.id), ["deepseek/deepseek-v4.1-flash-1214"]);
+			const deepseek = provider?.models?.[0];
+			assert.equal(deepseek?.contextWindow, 1048576);
+			assert.equal(deepseek?.maxTokens, 393216);
+			// The rates the Pass takes from its monthly allowance, not a price anyone is billed.
+			assert.deepEqual(deepseek?.cost, { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 });
+		} finally {
+			await rm(home, { recursive: true, force: true });
+		}
+	});
 });
 
 void describe("bootstrap managed writes", () => {

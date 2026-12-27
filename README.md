@@ -136,8 +136,8 @@ Paths this repository does not declare are never touched. Leftovers from removed
 - `keybindings.json` — unbinds the built-in commands on `Ctrl+P` so `footer-veil` can own it
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
 - `playwright-mcp.json` — settings of the `browser` server ([Browser](#browser))
-- `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), and `coralbricks` ([docs](docs/coralbricks.md))
-- `docs/` — specs: the four provider runbooks above, [`opencode-free`](docs/opencode-free.md), [`openrouter-stealth`](docs/openrouter-stealth.md), [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md), [`compact-by-window`](docs/compact-by-window.md)
+- `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `deeprelay` ([docs](docs/deeprelay.md)), `coralbricks` ([docs](docs/coralbricks.md)), and `routerplus` ([docs](docs/routerplus.md))
+- `docs/` — specs: the five provider runbooks above, [`opencode-free`](docs/opencode-free.md), [`openrouter-stealth`](docs/openrouter-stealth.md), [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md), [`compact-by-window`](docs/compact-by-window.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.
