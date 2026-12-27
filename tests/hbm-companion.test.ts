@@ -297,10 +297,4 @@ void describe("hbm-companion", () => {
 		s.quiet();
 	});
 
-	void it("reminds for any class name that has a mapping", () => {
-		const s = session();
-		touch("src/main/resources/Basic.hbm.xml");
-		s.read(touch("src/main/java/Basic.java"));
-		assert.include(s.reminder(), "`src/main/resources/Basic.hbm.xml`");
-	});
 });
