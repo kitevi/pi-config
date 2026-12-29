@@ -61,30 +61,6 @@
         }
       ]
     },
-    "deeprelay": {
-      "baseUrl": "https://api.deeprelay.ai/v1",
-      "api": "openai-completions",
-      "apiKey": "${DEEPRELAY_API_KEY}",
-      "models": [
-        {
-          "id": "deeprelay/deepseek-v4.1-flash-1214",
-          "name": "DeepSeek V4.1 Flash 1214",
-          "reasoning": true,
-          "thinkingLevelMap": {
-            "off": "none",
-            "minimal": "minimal",
-            "low": "low",
-            "medium": "medium",
-            "high": "high",
-            "xhigh": "xhigh",
-            "max": "max"
-          },
-          "input": ["text", "image"],
-          "contextWindow": 1048576,
-          "maxTokens": 393216
-        }
-      ]
-    },
     "coralbricks": {
       "baseUrl": "https://inference.coralbricks.ai/v1",
       "api": "openai-completions",

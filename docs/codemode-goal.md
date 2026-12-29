@@ -42,7 +42,7 @@ A script without a goal line runs correctly, so a missing line is not a runtime 
 
 ## Measurements
 
-Pi sessions from 2026-12-15 to 2026-12-17, all on DeepSeek V4.1 Flash (the 1214 checkpoint on `opendesign` and `deeprelay`, Flash Fast on `coralbricks`), with the goal rule `APPEND_SYSTEM.md` had before the rewrite below: 3 of 17 sessions with codemode scripts had goal lines. Each session followed its first script: 9 of 9, 26 of 26, and 99 of 99 scripts had the line in those three, and none of 2 to 126 scripts in the others.
+Pi sessions from 2026-12-15 to 2026-12-17, all on DeepSeek V4.1 Flash (the 1214 checkpoint on `opendesign`, Flash Fast on `coralbricks`), with the goal rule `APPEND_SYSTEM.md` had before the rewrite below: 3 of 17 sessions with codemode scripts had goal lines. Each session followed its first script: 9 of 9, 26 of 26, and 99 of 99 scripts had the line in those three, and none of 2 to 126 scripts in the others.
 
 Isolated runs on 2026-12-17: `pi -p` with `coralbricks/deepseek-v4.1-flash-fast` at thinking `max` in a clone of this repo, each prompt variant installed as the clone's `.pi/APPEND_SYSTEM.md` and loaded with `--approve`, 4 runs of each of three requests: which extensions change what the model sees in tool results, what changed in `models.json` over the last week, and how many test cases each file in `tests/` defines.
 

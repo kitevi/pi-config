@@ -246,44 +246,6 @@ void describe("bootstrap model config", () => {
 		}
 	});
 
-	void it("installs models.json declaring the deeprelay provider", async () => {
-		const home = await mkdtemp(join(tmpdir(), "pi-config-models-"));
-
-		try {
-			await runBootstrap(home);
-
-			const installed = JSON.parse(await readFile(join(home, ".pi", "agent", "models.json"), "utf8")) as {
-				providers?: Record<
-					string,
-					{
-						baseUrl?: string;
-						api?: string;
-						apiKey?: string;
-						models?: {
-							id?: string;
-							contextWindow?: number;
-							maxTokens?: number;
-							thinkingLevelMap?: { off?: string | null };
-						}[];
-					}
-				>;
-			};
-			const provider = installed.providers?.["deeprelay"];
-
-			assert.equal(provider?.baseUrl, "https://api.deeprelay.ai/v1");
-			assert.equal(provider?.api, "openai-completions");
-			assert.match(provider?.apiKey ?? "", /^\$\{DEEPRELAY_API_KEY\}$/);
-			const deepseek = provider?.models?.find((model) => model.id === "deeprelay/deepseek-v4.1-flash-1214");
-
-			assert.deepEqual(provider?.models?.map((model) => model.id), ["deeprelay/deepseek-v4.1-flash-1214"]);
-			assert.equal(deepseek?.contextWindow, 1048576);
-			assert.equal(deepseek?.maxTokens, 393216);
-			assert.equal(deepseek?.thinkingLevelMap?.off, "none");
-		} finally {
-			await rm(home, { recursive: true, force: true });
-		}
-	});
-
 	void it("installs models.json declaring the routerplus provider", async () => {
 		const home = await mkdtemp(join(tmpdir(), "pi-config-models-"));
 
