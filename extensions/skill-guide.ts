@@ -46,7 +46,6 @@ export const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
 		"context-retrieval": "compaction lost a detail",
 		grilling: "an idea needs pushback",
 		handoff: "a new session takes over",
-		planning: "a feature needs a plan first",
 		"show-me": "a picture would help",
 		"socratic-tutor": "you want to master a topic",
 		"test-audit": "tests may be dead weight",

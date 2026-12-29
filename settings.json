@@ -43,15 +43,6 @@
       "themes": []
     },
     {
-      "source": "https://github.com/mblode/agent-skills",
-      "skills": [
-        "skills/planning"
-      ],
-      "extensions": [],
-      "prompts": [],
-      "themes": []
-    },
-    {
       "source": "https://github.com/janestreet/agent_skills",
       "skills": [],
       "extensions": [],
