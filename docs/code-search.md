@@ -17,7 +17,6 @@ Facts about probe below were checked against probe v0.6.0-rc347 on 2026-11-19.
 | `extensions/code-search.ts` | Registers `code_search`; installs, updates, and runs probe |
 | `APPEND_SYSTEM.md`, section "Code search" | Routing for every session |
 | `tests/code-search.test.ts` | Extension tests |
-| `skills/codebase-search/` | The call graph that the user can start instead ([`docs/codebase-search.md`](codebase-search.md)) |
 
 ## Requirements
 
@@ -38,14 +37,11 @@ Facts about probe below were checked against probe v0.6.0-rc347 on 2026-11-19.
    the whole session, also when it is the repository's own codebase-memory-mcp
    wrapper, and calls `code_search` there only if that tool fails. A preferred
    text-search command, such as `rg` over `grep`, is not a code-search tool.
-2. **The codebase-search skill**, once the user starts it with
-   `/skill:codebase-search`: its graph answers every search of code for the rest
-   of the session ([`docs/codebase-search.md`](codebase-search.md)).
-3. **`code_search`** for every other search or exploration of code: where
+2. **`code_search`** for every other search or exploration of code: where
    something is defined or handled, what calls or uses it, what it calls,
    whether it exists, how the parts connect, and what a change affects. It is
    the first tool call; grep, find, and ls wait until it has answered.
-4. **grep, find, ls, and read** straight away for text rather than code
+3. **grep, find, ls, and read** straight away for text rather than code
    structure: string literals, comments such as TODOs, configuration values,
    logs, and a named file or directory.
 
@@ -65,7 +61,6 @@ prompt per fresh `pi -p` session with the wording above:
 | 6 code questions, 4 sessions each, in a Java repository whose AGENTS.md makes its own cbm wrapper the mandatory first step | the wrapper in the first tool call | 24 of 24 |
 | The same 6 questions, 2 sessions each, run to the answer or to 14 tool calls | the wrapper, and no `code_search` | 11 of 12 started with the wrapper and 1 with `code_search`; none of the other 113 tool calls used `code_search` |
 | The same 6 questions, 2 sessions each, with `--no-context-files`, so that the repository's AGENTS.md is not loaded | `code_search` in the first tool call | 12 of 12 |
-| 5 code questions in the Rust repository, each after `/skill:codebase-search` | the skill's wrapper in the first tool call | 5 of 5, none `code_search` |
 
 Deferring to the Java repository's tool took two rounds. With the exception in
 `APPEND_SYSTEM.md` alone, 5 of 30 sessions there called `code_search` in their
@@ -217,12 +212,12 @@ names only its namespace, so a model would have had to look the tool up with
 
 ## Decisions
 
-- **probe by default, cbm on request.** probe answers where-is and who-uses
+- **probe alone, with no opt-in graph.** probe answers where-is and who-uses
   questions in one call with the code itself and has no index to build or keep
-  fresh. cbm's graph adds exact callers and callees, call paths, architecture,
-  and change impact, at the cost of an index and a longer workflow;
-  `/skill:codebase-search` keeps it a command away. AFT was ruled out because
-  it replaces Pi's own file tools.
+  fresh. A codebase-memory-mcp graph added exact callers and callees, call
+  paths, and change impact, at the cost of an index and a manual step the user
+  never took; that opt-in skill was removed. AFT was ruled out because it
+  replaces Pi's own file tools.
 - **The release binary, not the npm package.** The extension downloads probe
   itself, so reconciliation stays offline and `settings.json` gains no package.
 - **An extension tool, not an MCP server**, so codemode lists it

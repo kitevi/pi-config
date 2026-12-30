@@ -42,7 +42,6 @@ export const DEFAULT_SKILL_GUIDE_CONFIG: SkillGuideConfig = {
 	summaryOverrides: {
 		"blast-radius": "you don't trust a diff",
 		buku: "you save or find a bookmark",
-		"codebase-search": "you need a call graph",
 		"context-retrieval": "compaction lost a detail",
 		grilling: "an idea needs pushback",
 		handoff: "a new session takes over",

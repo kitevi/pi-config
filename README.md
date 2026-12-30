@@ -60,7 +60,7 @@ When the model needs something that was left out, it asks `context_lookup`, wher
 
 ## Code search
 
-`extensions/code-search.ts` adds the `code_search` tool, a ranked search through [probe](https://github.com/probelabs/probe) that needs no index. `skills/codebase-search` answers the same questions from a code graph built by [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), once the user starts it with `/skill:codebase-search <question>`. Both download their binary on first use, keep it current with a daily check, and never write into a repository. The web of routing between them is in the "Code search" section of `APPEND_SYSTEM.md`; the specs are [`docs/code-search.md`](docs/code-search.md) and [`docs/codebase-search.md`](docs/codebase-search.md).
+`extensions/code-search.ts` adds the `code_search` tool, a ranked search through [probe](https://github.com/probelabs/probe) that needs no index. It downloads its binary on first use, keeps it current with a daily check, and never writes into a repository. Routing is in the "Code search" section of `APPEND_SYSTEM.md`; the spec is [`docs/code-search.md`](docs/code-search.md).
 
 ## Browser
 
@@ -131,13 +131,13 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `keenable.ts` — registers the `keenable` MCP server, with `KEENABLE_API_KEY` when it is set, and notes keyless rate limits in the chat ([Keenable](#keenable))
   - `hbm-companion.ts` — names an entity's companion `.hbm.xml` after a turn that read its Java class ([HBM companion](#hbm-companion))
   - `update-config.ts` — `/update-config`, and the startup notice that this checkout is out of date ([Re-run / update](#re-run--update))
-- `skills/` — pi skills; `codebase-search/` holds the graph-search skill and its `scripts/cbm` wrapper
+- `skills/` — pi skills loaded from this checkout
 - `settings.json` — pi settings and the installed package list; also the repo's record of every setting
 - `keybindings.json` — unbinds the built-in commands on `Ctrl+P` so `footer-veil` can own it
 - `mcp.json` — MCP servers (see [Codemode](#codemode))
 - `playwright-mcp.json` — settings of the `browser` server ([Browser](#browser))
 - `models.json` — the custom providers: `opendesign` ([docs](docs/opendesign.md)), `deploy` ([docs](docs/deploy.md)), `coralbricks` ([docs](docs/coralbricks.md)), and `routerplus` ([docs](docs/routerplus.md))
-- `docs/` — specs: the four provider runbooks above, [`opencode-free`](docs/opencode-free.md), [`openrouter-stealth`](docs/openrouter-stealth.md), [`code-search`](docs/code-search.md), [`codebase-search`](docs/codebase-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md), [`compact-by-window`](docs/compact-by-window.md)
+- `docs/` — specs: the four provider runbooks above, [`opencode-free`](docs/opencode-free.md), [`openrouter-stealth`](docs/openrouter-stealth.md), [`code-search`](docs/code-search.md), [`browser`](docs/browser.md), [`keenable`](docs/keenable.md), [`hbm-companion`](docs/hbm-companion.md), [`codemode-goal`](docs/codemode-goal.md), [`compact-by-window`](docs/compact-by-window.md)
 - `tests/` — Vitest suites for the extensions and reconciliation, run with `npm test`
 
 The bootstrap script is plain Node.js; the pi extensions in `extensions/` are TypeScript.
