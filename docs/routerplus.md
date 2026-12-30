@@ -41,27 +41,30 @@ amount billed, 0 on a Pass.
 | source | context | output |
 |---|---|---|
 | catalog, `https://app.routerplus.com/api/models.json` | 1,040,000 | 943,718 |
-| `/v1/limits?model=deepseek/deepseek-v4.1-flash-1214` | not reported | 943,718, or 393,216 when the request names none |
+| `/v1/limits?model=deepseek/deepseek-v4.1-flash-1214` | not reported | 943,718 maximum, 163,840 by default (`default_max_output_tokens`) |
 | measured on a Pass | 1,048,576 | 943,718 |
 
 - `contextWindow` is `1048576`. A 1,048,575-token prompt with one output token
   returned 200, and a 1,048,577-token prompt returned `400
   context_length_exceeded`. The gateway bounds the prompt alone: 108,025 prompt
   tokens with `max_completion_tokens: 943718` returned 200.
-- `maxTokens` is `65536`, a cap chosen to cut off a reasoning loop, not a
-  measured limit. On 2026-12-27 a test audit of this whole repository at thinking
-  level `max` repeated the same 2,200 tokens of reasoning 169 times. It stopped
-  only at the `maxTokens` of that time, 393,216, after 22 minutes. At 65,536 such
-  a loop ends in under 4 minutes. The largest of 3,200 finished responses in local
-  sessions, from all providers, had 23,543 output tokens.
-- The cap also cuts off a longer response that is not a loop, because reasoning
-  counts as output. pi then shows "Response was truncated before completion." and
-  stops. If that happens to real work, raise `maxTokens`: the model card
-  recommends at least 256K, and the gateway sets 393,216, the checkpoint's own
-  limit, when a request names none.
+- `maxTokens` is `262144` (256K). It is not a measured limit: the model card
+  recommends at least 256K output, and RouterPlus's chat-completions docs advise
+  setting an explicit limit for longer answers because the gateway default is
+  163,840. The largest of 3,200 finished responses in local sessions, from all
+  providers, had 23,543 output tokens, so 256K leaves over 11x that headroom.
+- `maxTokens` also bounds runaway reasoning loops, but less tightly than the
+  `65536` cap used from 2026-12-27 to 2026-12-30. That cap replaced 393,216 after
+  a repo audit at thinking level `max` repeated 2,200 tokens of reasoning 169
+  times and stopped only at `maxTokens` after 22 minutes. At 65,536 such a loop
+  ended in under 4 minutes; at 262,144 it would take roughly 15 minutes.
+- Any `maxTokens` cap still cuts off a response that reaches it, because
+  reasoning counts as output: the response ends with `finish_reason: "length"`
+  and pi shows "Response was truncated before completion." If 256K truncates
+  real work, raise it (up to 943,718).
 - The gateway reserves the whole output limit at the Pass's rate while a request
-  runs: $0.08 at 65,536, $0.47 at 393,216, and $1.13 at 943,718, the most it
-  accepts.
+  runs: about $0.31 at 262,144, $0.47 at 393,216, and $1.13 at 943,718, the most
+  it accepts.
 
 An uncached prompt of 1.04M tokens took 17 s to answer, close to the 20 s that
 RouterPlus's docs give a provider to start.
