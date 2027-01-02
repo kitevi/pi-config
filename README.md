@@ -46,6 +46,10 @@ The [`pi-codemode-guard`](https://github.com/tychenjiajun/pi-codemode-guard) pac
 
 `settings.json` sets `retry.enabled` to `false`, so Pi's built-in retry stays out of the way and [`@zeroclover/pi-retry`](https://github.com/ZeroClover/pi-extensions) is the only retrier. Pi's retry runs first and resets its budget before every pi-retry continuation, so leaving both on lets one failing request spend up to 44 attempts. pi-retry reads its own configuration from `pi-retry.json` in the agent directory, which this repository does not manage.
 
+## Fireworks Nexus
+
+DeepSeek V4.1 Flash 1214 Flex (`accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex`) is reached through pi's built-in `fireworks` provider, which reads `FIREWORKS_API_KEY` from the environment. No `models.json` entry is needed because pi's built-in catalog already carries the model's 1M context, 384K output, vision input, thinking levels, and Flex pricing — see [`docs/fireworks.md`](docs/fireworks.md). `extensions/fireworks-allowlist.ts` narrows the built-in `fireworks` provider to that model plus Kimi K3.2 Flash Flex while its cached input is free (through January 31, 2027), so no other Fireworks model is offered.
+
 ## Compaction
 
 Compaction is handled by [`@foliox/transparent-compact-pi`](https://github.com/felixwoolford/transparent-compact-pi), a package extension listed in `settings.json`. It handles `/compact` and automatic compaction without a setting or a model call: user messages and the model's replies stay as they were written, each tool call shrinks to one line, and thinking and most tool output are left out. Very long messages are cut, and the oldest parts are trimmed once the summary passes a size limit that depends on the context window. It replaced pi-vcc because it kept far more of a long session at the same cost ([measurements](docs/compact-by-window.md#why-transparent-compact)). Pi keeps the most recent `compaction.keepRecentTokens` (20,000, in `settings.json`) as they were.
@@ -127,6 +131,7 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `disable-opencode-zen.ts` — drops OpenCode Zen from the built-in `opencode` provider and allowlists `opencode-go` to `deepseek-v4.1-flash` plus models with `free` in the id, following the Go catalog pi saves
   - `opencode-free.ts` — registers a separate `opencode-free` provider for OpenCode Zen's zero-cost models, impersonating the OpenCode CLI's free-tier fingerprint with `Bearer public` ([OpenCode Free](#opencode-free))
   - `openrouter-stealth.ts` — narrows the built-in `openrouter` provider to stealth models, following the OpenRouter catalog pi saves ([OpenRouter stealth](#openrouter-stealth))
+  - `fireworks-allowlist.ts` — narrows the built-in `fireworks` provider to `deepseek-v4p1-flash-1214-flex` and, through January 31, 2027, `kimi-k3p2-flash-flex`, following the Fireworks catalog pi saves
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
   - `keenable.ts` — registers the `keenable` MCP server, with `KEENABLE_API_KEY` when it is set, and notes keyless rate limits in the chat ([Keenable](#keenable))
   - `hbm-companion.ts` — names an entity's companion `.hbm.xml` after a turn that read its Java class ([HBM companion](#hbm-companion))
