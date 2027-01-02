@@ -70,9 +70,13 @@ When the model needs something that was left out, it asks `context_lookup`, wher
 
 pi's browser is headless Chromium, driven by [Playwright](https://playwright.dev) scripts the model writes and run by Microsoft's [Playwright MCP](https://github.com/microsoft/playwright-mcp). This repo only configures it: `settings.json` lists the package, `mcp.json` starts it as the server `browser`, and `playwright-mcp.json` holds its settings. The page stays open between scripts, still signed in, and closes after ten idle minutes and with pi, even when pi is killed. `pi update --all` or `pi update --extensions` updates it like any other package. When the matching Chromium is missing, as at the first browser call, the model downloads it (131 MB), and the old one is deleted. Esc does not stop a script that has started; `/mcp reconnect browser` does. The web section of `APPEND_SYSTEM.md` says when to use it instead of Keenable or Context7. The spec, with the settings, the limits, and the tests that led to this setup, is [`docs/browser.md`](docs/browser.md).
 
+## Startup API key notice
+
+`extensions/api-keys.ts` checks five variables at startup — `FIREWORKS_API_KEY`, `CORALBRICKS_API_KEY`, `ROUTERPLUS_API_KEY`, `DEPLOY_API_KEY`, and `KEENABLE_API_KEY` — and, if any is missing, adds one short note to the chat naming them and prompting you to export them and restart pi (with a note that `KEENABLE_API_KEY` is optional). It runs only on initial TUI startup (`reason === "startup"`), never on new, resumed, forked, or reloaded sessions or in print, JSON, or RPC modes, and appends nothing when all five are set. The list is fixed by design: `opendesign` is left out, and `opencode-free` needs no key. Like `/guide`, it is a custom entry, so the model never sees it, and stored notes stay accurate in past sessions when resumed.
+
 ## Keenable
 
-`extensions/keenable.ts` registers [Keenable](https://keenable.ai)'s MCP server as `keenable`, so codemode scripts call `tools.mcp__keenable__search_web_pages` and `tools.mcp__keenable__fetch_page_content`. With `KEENABLE_API_KEY` set, it sends the key; without it, Keenable's free public tier answers, rate-limited per IP address with an hourly cap, and the first rate-limited call of a session adds a note to the chat, which the model never sees, that a key lifts the limit. An extension registers it because pi fails an `mcp.json` server whose header names an unset variable. The spec is [`docs/keenable.md`](docs/keenable.md).
+`extensions/keenable.ts` registers [Keenable](https://keenable.ai)'s MCP server as `keenable`, so codemode scripts call `tools.mcp__keenable__search_web_pages` and `tools.mcp__keenable__fetch_page_content`. With `KEENABLE_API_KEY` set, it sends the key; without it, Keenable's free public tier answers, rate-limited per IP address with an hourly cap. A missing `KEENABLE_API_KEY` is mentioned only by the [Startup API key notice](#startup-api-key-notice) at startup, never after a rate-limited call. An extension registers it because pi fails an `mcp.json` server whose header names an unset variable. The spec is [`docs/keenable.md`](docs/keenable.md).
 
 ## OpenCode Free
 
@@ -133,7 +137,8 @@ Paths this repository does not declare are never touched. Leftovers from removed
   - `openrouter-stealth.ts` — narrows the built-in `openrouter` provider to stealth models, following the OpenRouter catalog pi saves ([OpenRouter stealth](#openrouter-stealth))
   - `fireworks-allowlist.ts` — narrows the built-in `fireworks` provider to `deepseek-v4p1-flash-1214-flex` and, through January 31, 2027, `kimi-k3p2-flash-flex`, following the Fireworks catalog pi saves
   - `code-search.ts` — the `code_search` tool via probe ([Code search](#code-search))
-  - `keenable.ts` — registers the `keenable` MCP server, with `KEENABLE_API_KEY` when it is set, and notes keyless rate limits in the chat ([Keenable](#keenable))
+  - `api-keys.ts` — lists unset API keys at initial TUI startup ([Startup API key notice](#startup-api-key-notice))
+  - `keenable.ts` — registers the `keenable` MCP server, with `KEENABLE_API_KEY` when it is set ([Keenable](#keenable))
   - `hbm-companion.ts` — names an entity's companion `.hbm.xml` after a turn that read its Java class ([HBM companion](#hbm-companion))
   - `update-config.ts` — `/update-config`, and the startup notice that this checkout is out of date ([Re-run / update](#re-run--update))
 - `skills/` — pi skills loaded from this checkout

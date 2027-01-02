@@ -1,6 +1,6 @@
 # Keenable (`extensions/keenable.ts`)
 
-[Keenable](https://keenable.ai) is pi's web search and page reader, reached through Keenable's remote MCP server. `extensions/keenable.ts` registers that server as `keenable`, with Keenable's API key when the machine has one and without it otherwise, and tells the user when Keenable rate-limits a keyless session. This page is the spec; the web section of `APPEND_SYSTEM.md` tells the model when to use Keenable.
+[Keenable](https://keenable.ai) is pi's web search and page reader, reached through Keenable's remote MCP server. `extensions/keenable.ts` registers that server as `keenable`, with Keenable's API key when the machine has one and without it otherwise. Prompting for a missing `KEENABLE_API_KEY` is handled separately at startup by `extensions/api-keys.ts`. This page is the spec; the web section of `APPEND_SYSTEM.md` tells the model when to use Keenable.
 
 Facts about Keenable below were checked against keenable-mcp-server 0.4.0 and pi 1.10.0 on Linux on 2026-12-15.
 
@@ -8,7 +8,7 @@ Facts about Keenable below were checked against keenable-mcp-server 0.4.0 and pi
 
 | Path | Role |
 |---|---|
-| `extensions/keenable.ts` | Registers the MCP server `keenable` (`https://api.keenable.ai/mcp`), with `X-API-Key` only when `KEENABLE_API_KEY` is set, and adds the rate-limit notice |
+| `extensions/keenable.ts` | Registers the MCP server `keenable` (`https://api.keenable.ai/mcp`), with `X-API-Key` only when `KEENABLE_API_KEY` is set |
 | `tests/keenable.test.ts` | Extension tests, and a check that `mcp.json` does not override the registered server |
 
 ## What the model gets
@@ -23,12 +23,10 @@ Facts about Keenable below were checked against keenable-mcp-server 0.4.0 and pi
 - A key Keenable rejects gets `401` (`invalid_api_key`), not the public tier.
 - The extension reads the variable when pi loads it, so a key exported later takes effect in the next pi process.
 
-## Rate-limit notice
+## Keyless rate limits and missing key
 
-- Keenable answers a tool call over a limit with an MCP error result (`isError: true`) whose text gives the wait as `Retry after: Ns`. Other requests over the limit get HTTP `429`, which pi retries twice while connecting, after 250 ms and 1 s.
-- Without a key, the first such error from a `mcp__keenable__*` tool in a session adds a custom entry, `keenable-rate-limit`, to the TUI chat: "Keenable rate-limited a keyless call (retry after 42s).", that keyless calls share a per-IP limit with an hourly cap, and that starting pi with `KEENABLE_API_KEY` set gives your own limit and no hourly cap, with the link to Keenable's API keys page. Waits of two minutes or more show in minutes. Custom entries never reach the model, which sees only Keenable's error.
-- A session shows one notice; a new, resumed, or forked session can show another. Sessions with a key show none, and so do print, JSON, and RPC modes.
-- The renderer is registered with or without a key, so a keyless session's notices still draw when it is resumed on a machine with a key.
+- Keenable answers a tool call over a limit with an MCP error result (`isError: true`) whose text gives the wait as `Retry after: Ns`. Other requests over the limit get HTTP `429`, which pi retries twice while connecting, after 250 ms and 1 s. `extensions/keenable.ts` adds no chat notice of its own; the error surfaces only as the tool result.
+- Prompting for a missing `KEENABLE_API_KEY` (and four model provider keys) is done once at initial TUI startup by `extensions/api-keys.ts`, in a TUI-only custom entry that never reaches the model and is not repeated after a failed tool call.
 
 ## Why an extension, not `mcp.json`
 
